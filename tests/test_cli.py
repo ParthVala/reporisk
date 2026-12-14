@@ -99,6 +99,23 @@ def test_failed_rule_exits_2_and_still_reports_findings(tmp_path, use_rules, fak
     assert "rule BROKEN failed on a.txt" in result.stdout
 
 
+@pytest.mark.parametrize("rel_path", ["locked.txt", "locked"])
+def test_unreadable_path_exits_2_and_still_reports_findings(
+    tmp_path, use_rules, fake_rule, make_unreadable, rel_path
+):
+    use_rules(fake_rule)
+    (tmp_path / "a.txt").write_text("FAKE_MARKER\n")
+    (tmp_path / "locked").mkdir()
+    (tmp_path / "locked.txt").write_text("text\n")
+    make_unreadable(tmp_path / rel_path)
+
+    result = run_scan(tmp_path)
+
+    assert result.exit_code == 2
+    assert "a.txt:1  TEST001" in result.stdout
+    assert f"could not read {rel_path}\n" in result.stdout
+
+
 def test_repo_config_is_applied(tmp_path, use_rules, fake_rule):
     use_rules(fake_rule)
     (tmp_path / ".reporisk.toml").write_text('[tool.reporisk]\nexclude = ["a.txt"]\n')

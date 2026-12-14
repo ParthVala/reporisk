@@ -117,7 +117,8 @@ ERROR_EXIT_CODE = 2
 def exit_code(result: ScanResult, fail_on: Severity) -> int:
     """2 if the scan has warnings, else 1 if any finding is at or above `fail_on`, else 0.
 
-    Warnings mean a rule failed, so the findings may be incomplete.
+    Warnings mean a rule failed or a path couldn't be read, so the findings may be
+    incomplete.
     """
     if result.warnings:
         return ERROR_EXIT_CODE

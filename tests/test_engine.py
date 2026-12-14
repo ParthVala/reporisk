@@ -73,6 +73,31 @@ def test_skipped_files_are_recorded_and_not_checked(tmp_path, fake_rule):
     assert result.files_scanned == 0
 
 
+@pytest.mark.parametrize("rel_path", ["locked.txt", "locked"])
+def test_unreadable_path_is_a_warning_not_a_skip(tmp_path, fake_rule, make_unreadable, rel_path):
+    write(tmp_path, "locked.txt")
+    write(tmp_path, "locked/inside.txt")
+    write(tmp_path, "open.txt")
+    make_unreadable(tmp_path / rel_path)
+
+    result = scan(tmp_path, Config(), (fake_rule,))
+
+    assert result.warnings == (f"could not read {rel_path}",)
+    assert result.skipped == ()
+    assert "open.txt" in [f.location.path for f in result.findings]
+    assert result.files_scanned == 2
+
+
+def test_binary_and_large_files_are_not_warnings(tmp_path, fake_rule):
+    (tmp_path / "blob.bin").write_bytes(b"\0")
+    write(tmp_path, "big.txt", "a" * 11)
+
+    result = scan(tmp_path, Config(max_file_size=10), (fake_rule,))
+
+    assert result.skipped == (("big.txt", "too large"), ("blob.bin", "binary"))
+    assert result.warnings == ()
+
+
 def test_excluded_files_are_not_scanned(tmp_path, fake_rule):
     write(tmp_path, "vendor/lib.txt")
     write(tmp_path, "app.txt")

@@ -1,5 +1,7 @@
 """Shared test helpers."""
 
+import os
+
 import pytest
 
 from reporisk.models import Location, Severity, make_finding
@@ -29,3 +31,19 @@ def fake_rule():
         remediation="Remove the marker.",
         check=_check_for_marker,
     )
+
+
+@pytest.fixture
+def make_unreadable():
+    """chmod a path to 000, and restore it so tmp_path can be cleaned up."""
+    changed = []
+
+    def apply(path):
+        changed.append((path, path.stat().st_mode))
+        path.chmod(0)
+        if os.access(path, os.R_OK):
+            pytest.skip("permissions are not enforced here")
+
+    yield apply
+    for path, mode in changed:
+        path.chmod(mode)

@@ -33,22 +33,6 @@ def symlink(link, target):
         pytest.skip("cannot create symlinks here")
 
 
-@pytest.fixture
-def make_unreadable():
-    """chmod a path to 000, and restore it so tmp_path can be cleaned up."""
-    changed = []
-
-    def apply(path):
-        changed.append((path, path.stat().st_mode))
-        path.chmod(0)
-        if os.access(path, os.R_OK):
-            pytest.skip("permissions are not enforced here")
-
-    yield apply
-    for path, mode in changed:
-        path.chmod(mode)
-
-
 def test_yields_text_files_with_path_rel_path_and_text(tmp_path):
     write(tmp_path, "a.txt", "alpha\n")
     write(tmp_path, "sub/deeper/b.tf", "beta\n")
@@ -106,6 +90,60 @@ def test_git_entries_are_never_yielded(tmp_path):
     results = scan(tmp_path)
     assert files(results) == [".github/workflows/ci.yml", ".gitignore"]
     assert skipped(results) == []
+
+
+DEFAULT_DIRS = [".venv", "venv", "node_modules", "__pycache__"]
+
+
+@pytest.mark.parametrize("name", DEFAULT_DIRS)
+def test_default_directory_is_pruned_at_any_depth(tmp_path, name):
+    write(tmp_path, f"{name}/a.txt")
+    write(tmp_path, f"sub/deeper/{name}/nested/b.txt")
+    write(tmp_path, "sub/c.txt")
+    results = scan(tmp_path)
+    assert files(results) == ["sub/c.txt"]
+    assert skipped(results) == []
+
+
+def test_default_directories_are_never_listed(tmp_path, monkeypatch):
+    for name in DEFAULT_DIRS:
+        write(tmp_path, f"{name}/a.txt")
+    listed = []
+    real_scandir = os.scandir
+
+    def recording_scandir(path):
+        listed.append(os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", recording_scandir)
+    assert scan(tmp_path) == []
+    assert listed == [str(tmp_path)]
+
+
+def test_user_exclude_adds_to_the_default_directories(tmp_path):
+    write(tmp_path, "node_modules/a.txt")
+    write(tmp_path, "b.log")
+    write(tmp_path, "c.txt")
+    assert files(scan(tmp_path, exclude=("*.log",))) == ["c.txt"]
+
+
+def test_names_like_the_default_directories_are_scanned(tmp_path):
+    names = [".venv-backup/a", "VENV/a", "my_venv/a", "node_modules_old/a", "venv2/a"]
+    for name in names:
+        write(tmp_path, name)
+    assert files(scan(tmp_path)) == names
+
+
+@pytest.mark.parametrize("name", DEFAULT_DIRS)
+def test_file_with_a_default_directory_name_is_scanned(tmp_path, name):
+    write(tmp_path, name)
+    write(tmp_path, f"sub/{name}")
+    assert files(scan(tmp_path)) == sorted([name, f"sub/{name}"])
+
+
+def test_root_with_a_default_directory_name_is_scanned(tmp_path):
+    write(tmp_path, "venv/a.txt")
+    assert files(scan(tmp_path / "venv")) == ["a.txt"]
 
 
 def test_exclude_glob_skips_matching_files_at_any_depth(tmp_path):
