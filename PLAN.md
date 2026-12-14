@@ -101,3 +101,83 @@ Notes:
 - `--format json` output parses with `python -m json.tool`. The SARIF output validates against the **vendored** schema at `tests/schemas/sarif-schema-2.1.0.json` (`jsonschema` dev dependency, no network) and shows no raw secret values (a test asserts this).
 - `reporisk scan tests/fixtures/correlation` produces RRC001 in all three formats with `risk_score` 10, and the original RR001 and RR006 findings are still present.
 - The RR001 example key appears as a finding with no config, and is skipped once `.reporisk.toml` allowlists it.
+
+## M2 detail
+Approved plan for M2. Where it differs from the sections above, this section wins.
+
+### Decisions
+1. Every rule's `check` takes `(source, config)`. This is how the allowlist reaches RR001.
+2. `Finding` gains `allowlisted: bool = False` and `ScanResult` gains `allowlisted: int = 0`. No new classes.
+3. The RR002 regex is fixed and also matches `ENCRYPTED PRIVATE KEY` (see RR002 below).
+4. A nearby AWS secret access key (within ±5 lines) is reported inside the RR001 finding, and RR003 skips that line.
+5. An unreadable file or directory is a warning only (not also listed under Skipped), so the scan exits 2.
+6. RR003 accepts an unquoted value only when the whole line is `NAME=value` or `NAME: value`.
+
+### Cleanups (first)
+- **Default excluded directories:** `.git`, `.venv`, `venv`, `node_modules`, `__pycache__` are pruned at any depth and not listed under Skipped. They live in `walker.py`, not in `Config.exclude`, so a user's `exclude` doesn't replace them. Only directories: a file called `venv` is still scanned.
+- **Unreadable paths:** the walker still yields `Skipped(rel_path, "unreadable")` (the reason becomes a named constant). The engine turns it into the warning `could not read <path>`. `exit_code` is unchanged apart from its docstring. Binary and too-large files stay ordinary skips.
+
+### Shared helpers (`rules/secrets.py`)
+- `redact(value)`: first 4 + `****` + last 4 for values of 20 or more characters, otherwise `****`.
+- `_redact_line(line)`: masks every RR001 key ID, AWS secret access key and RR003 value on the line. Snippets built from a line go through it and are capped at about 200 characters.
+- `_numbered_lines(text)`: splits on `"\n"` only, not `splitlines()`. Columns count from 1.
+
+### RR002: private key (CRITICAL)
+```
+-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----
+-----BEGIN PGP PRIVATE KEY BLOCK-----
+```
+- One finding per header, at the header's line and column. The message names the key type.
+- The snippet is the matched header only, because the key body can sit on the same line (for example in a JSON string).
+
+### RR001: AWS access key ID (CRITICAL)
+- Pattern `\b(AKIA|ASIA)[A-Z2-7]{16}\b`, one finding per match.
+- Nearby secret: `aws_secret_access_key\s*[:=]\s*["']?([A-Za-z0-9/+]{40})` (ignoring case) within ±5 lines. No finding of its own: the RR001 message gives its line, and both values are redacted in the snippet. If the key ID is allowlisted, its paired secret is skipped too.
+- `[tool.reporisk.allowlist] aws_access_key_ids` becomes `Config.aws_key_allowlist: tuple[str, ...] = ()`. Entries must match the RR001 pattern. A bad value or an unknown key in the table raises `ValueError`.
+- `scan --no-allowlist` empties the allowlist with `dataclasses.replace`.
+- RR001 yields allowlisted matches with `allowlisted=True`. The engine counts and drops them, so reporters only see the count ("1 allowlisted" in the summary).
+
+### RR003: generic secret (HIGH)
+- `shannon_entropy(value) -> float`, in bits per character.
+- Names containing `password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key`, followed by `=` or `:`. Quoted literals, or unquoted values per decision 6.
+- Reported when the value has at least 16 characters and entropy of at least 3.5, and is not a placeholder or an RR001 key ID.
+- Placeholder: contains `${`, `{{` or `%(`, is wrapped in `<…>`, starts with `$`, or contains `changeme`, `placeholder`, `example`, `redacted`, `dummy` or `xxxx` (ignoring case).
+- Skips an `aws_secret_access_key` line paired with a key ID under RR001's window. A standalone one is still reported.
+
+### Fixtures (`tests/fixtures/secrets/`, fake values only, each with a "FAKE" comment)
+All secret-shaped strings live here, not inline in tests.
+- `rr002_positive.txt`: one block each for RSA, EC, DSA, OPENSSH, ENCRYPTED, bare PKCS#8 and PGP, with made-up bodies, plus one header inside a JSON string.
+- `rr002_negative.txt`: public key, RSA public key and certificate headers, a made-up `ssh-ed25519` public key, and prose mentioning "BEGIN PRIVATE KEY" without dashes.
+- `rr001_positive.env`: AWS's documented example key ID and secret two lines apart, a made-up `ASIA` key, and two keys on one line.
+- `rr001_negative.txt`: 19 and 21 characters, a leading word character, lowercase, characters outside base32, and an `AKIB` prefix.
+- `rr001_far_secret.env`: key ID and secret 10 lines apart.
+- `allowlist/.reporisk.toml` + `allowlist/keys.env`: the example key, allowlisted.
+- `rr003_positive.txt`: made-up high-entropy values for each keyword in Python, YAML, `.env` and JSON styles. The standalone AWS secret must be made up too, since AWS's example secret contains `EXAMPLE` and counts as a placeholder.
+- `rr003_negative.txt`: low entropy, too short (15 characters), each placeholder form, `token = get_token()`, a high-entropy value with no keyword, and an `access_key` holding a key ID.
+
+### Tests (written before the code)
+- **Walker:** default directories pruned at any depth and not listed; still pruned with user excludes; similar names and a file called `venv` are scanned.
+- **Engine:** unreadable file and directory become warnings; binary and large files don't; `check` receives the config; allowlisted findings are counted and dropped.
+- **Config:** allowlist empty by default, parsed, and rejects a non-list, a non-string, a malformed key ID and an unknown key.
+- **CLI:** unreadable file exits 2 and still reports findings; example key exits 1 without config, 0 with the allowlist, 1 with `--no-allowlist`.
+- **Reporters:** summary shows the allowlisted count.
+- **RR002:** every key type, line and column, header-only snippet, JSON string case, negatives, registered as CRITICAL.
+- **RR001:** `AKIA` and `ASIA`, redacted snippet and message, two keys on one line, nearby secret, secret outside the window, negatives, allowlisted flag, other keys still reported.
+- **RR003 and helpers:** entropy known values, `redact` long and short, each keyword and syntax, 15 vs 16 characters, redacted snippet, negatives, paired secret skipped, standalone secret flagged.
+- **All secret rules:** no raw value from the fixtures appears in the text report; the registry lists RR001–RR003.
+- The `make_unreadable` fixture moves to `conftest.py`.
+
+### Commit order
+Each step: failing tests, then code, then `pytest` and `ruff check .`.
+1. Default excluded directories
+2. Unreadable files exit 2
+3. `check(source, config)` (engine, `Rule`, conftest)
+4. Redaction and line helpers
+5. RR002
+6. Allowlist config
+7. RR001, with the allowlisted flag and count
+8. `--no-allowlist` and the summary count
+9. Entropy helper and RR003
+10. No-raw-secret test and the CLAUDE.md status line
+
+Note: GitHub secret scanning may flag the fake private-key headers in the RR002 fixture on push.
