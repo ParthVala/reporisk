@@ -6,7 +6,7 @@ as text, JSON, or SARIF. It's a learning project, built to practise Claude
 Code. The full design and milestones (M0–M8) are in `PLAN.md`.
 
 ## Status
-M1 in progress: steps 1 (models) and 2 (config loader) done. Update this line as milestones finish.
+M1 in progress: steps 1 (models), 2 (config loader) and 3 (file walker) done. Update this line as milestones finish.
 
 ## Commands (once scaffolded in M0)
 - Setup: `python3 -m venv .venv && source .venv/bin/activate && pip install -e '.[dev]'`
