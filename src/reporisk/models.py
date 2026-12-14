@@ -111,6 +111,14 @@ def make_scan_result(
     )
 
 
+ERROR_EXIT_CODE = 2
+
+
 def exit_code(result: ScanResult, fail_on: Severity) -> int:
-    """1 if any finding is at or above `fail_on`, else 0."""
+    """2 if the scan has warnings, else 1 if any finding is at or above `fail_on`, else 0.
+
+    Warnings mean a rule failed, so the findings may be incomplete.
+    """
+    if result.warnings:
+        return ERROR_EXIT_CODE
     return int(any(f.severity >= fail_on for f in result.findings))

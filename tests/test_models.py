@@ -121,3 +121,12 @@ def test_scan_result_is_immutable():
 def test_exit_code(severities, fail_on, expected):
     result = make_scan_result(findings=[sample(s) for s in severities])
     assert exit_code(result, fail_on) == expected
+
+
+@pytest.mark.parametrize("severities", [[], [Severity.CRITICAL]])
+def test_exit_code_is_2_when_the_scan_has_warnings(severities):
+    result = make_scan_result(
+        findings=[sample(s) for s in severities], warnings=["rule X failed on a.txt: KeyError"]
+    )
+
+    assert exit_code(result, Severity.HIGH) == 2

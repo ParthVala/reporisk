@@ -22,23 +22,29 @@ def render(result: ScanResult, console: Console) -> None:
                 _print_finding(console, finding)
             _print(console)
 
-    _print_section(console, "Warnings", [_clean(w) for w in result.warnings])
+    _print_section(console, "Warnings", [escape_unprintable(w) for w in result.warnings])
     _print_section(
         console,
         "Skipped files",
-        [f"{_clean(path)}: {_clean(reason)}" for path, reason in result.skipped],
+        [
+            f"{escape_unprintable(path)}: {escape_unprintable(reason)}"
+            for path, reason in result.skipped
+        ],
     )
     _print(console, _summary(result))
 
 
 def _print_finding(console: Console, finding: Finding) -> None:
-    where = f"{_clean(finding.location.path)}:{finding.location.line}"
-    _print(console, f"  {where}  {_clean(finding.rule_id)}  {_clean(finding.title)}")
-    _print(console, f"    {_clean(finding.message)}")
+    where = f"{escape_unprintable(finding.location.path)}:{finding.location.line}"
+    _print(
+        console,
+        f"  {where}  {escape_unprintable(finding.rule_id)}  {escape_unprintable(finding.title)}",
+    )
+    _print(console, f"    {escape_unprintable(finding.message)}")
     if finding.snippet is not None:
         for line in finding.snippet.removesuffix("\n").split("\n"):
             line = line.removesuffix("\r")  # CRLF line endings
-            _print(console, f"    | {_clean(line)}")
+            _print(console, f"    | {escape_unprintable(line)}")
 
 
 def _print_section(console: Console, title: str, lines: list[str]) -> None:
@@ -67,7 +73,7 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
-def _clean(text: str) -> str:
+def escape_unprintable(text: str) -> str:
     """Escape unprintable characters.
 
     The text comes from the scanned repository, which could otherwise send

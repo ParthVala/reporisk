@@ -1,11 +1,54 @@
 """Command-line interface."""
 
+import sys
+from pathlib import Path
+from typing import NoReturn
+
 import click
+from rich.console import Console
 
 from reporisk import __version__
+from reporisk.config import load_config
+from reporisk.engine import scan
+from reporisk.models import ERROR_EXIT_CODE, Severity, exit_code
+from reporisk.reporters.text import escape_unprintable, render
+from reporisk.rules import registry
 
 
 @click.group()
 @click.version_option(__version__, prog_name="reporisk")
 def main() -> None:
     """Scan a repository for hardcoded secrets and risky AWS Terraform."""
+
+
+@main.command("scan")
+# readable=False leaves an unreadable directory to the walker, so it's reported like other errors.
+@click.argument(
+    "path", type=click.Path(exists=True, file_okay=False, readable=False, path_type=Path)
+)
+def scan_command(path: Path) -> None:
+    """Scan the repository at PATH.
+
+    Exits 0 if no finding is HIGH or above, 1 if one is, and 2 on an error,
+    including a rule that failed.
+    """
+    try:
+        try:
+            config = load_config(path)
+        except ValueError as error:
+            _fail(f"invalid config: {error}")
+        # registry.RULES is looked up here, not bound at import, so tests can replace it.
+        result = scan(path, config, registry.RULES)
+        render(result, Console())
+    except OSError as error:
+        _fail(str(error))
+    except Exception as error:
+        # Python would exit 1, which reads as "findings". The message could quote a secret.
+        _fail(f"unexpected {type(error).__name__}")
+    sys.exit(exit_code(result, Severity.HIGH))
+
+
+def _fail(message: str) -> NoReturn:
+    """Print an error to stderr and exit."""
+    click.echo(f"reporisk: error: {escape_unprintable(message)}", err=True)
+    sys.exit(ERROR_EXIT_CODE)
