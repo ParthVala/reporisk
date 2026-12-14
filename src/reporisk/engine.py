@@ -1,0 +1,51 @@
+"""Run the rules over every file in a repository."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+
+from reporisk.config import Config
+from reporisk.models import Finding, ScanResult, make_scan_result
+from reporisk.rules.base import Rule, rule_applies
+from reporisk.rules.registry import RULES
+from reporisk.walker import Skipped, SourceFile, walk
+
+
+def scan(root: Path, config: Config, rules: Sequence[Rule] = RULES) -> ScanResult:
+    """Run every applicable rule on every file under `root`.
+
+    A rule that raises becomes a warning and the scan carries on. Raises OSError
+    if `root` itself can't be listed.
+    """
+    findings: list[Finding] = []
+    skipped: list[tuple[str, str]] = []
+    warnings: list[str] = []
+    files_scanned = 0
+
+    for item in walk(root, config):
+        if isinstance(item, Skipped):
+            skipped.append((item.rel_path, item.reason))
+            continue
+        files_scanned += 1
+        for rule in rules:
+            _run_rule(rule, item, findings, warnings)
+
+    return make_scan_result(
+        findings=findings,
+        files_scanned=files_scanned,
+        skipped=skipped,
+        warnings=warnings,
+    )
+
+
+def _run_rule(rule: Rule, source: SourceFile, findings: list[Finding], warnings: list[str]) -> None:
+    """Add one rule's findings for one file, or a warning if the rule raises."""
+    try:
+        if rule_applies(rule, source):
+            # One at a time, so findings yielded before a failure are kept.
+            for finding in rule.check(source):
+                findings.append(finding)
+    except Exception as error:
+        # Only the type: an exception message can quote the file, secrets included.
+        warnings.append(f"rule {rule.id} failed on {source.rel_path}: {type(error).__name__}")
