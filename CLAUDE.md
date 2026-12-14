@@ -6,7 +6,7 @@ as text, JSON, or SARIF. It's a learning project, built to practise Claude
 Code. The full design and milestones (M0–M8) are in `PLAN.md`.
 
 ## Status
-M0 (scaffold) done. Update this line as milestones finish.
+M1 in progress: steps 1 (models) and 2 (config loader) done. Update this line as milestones finish.
 
 ## Commands (once scaffolded in M0)
 - Setup: `python3 -m venv .venv && source .venv/bin/activate && pip install -e '.[dev]'`
@@ -30,10 +30,14 @@ Pipeline: `cli.py` → `config.py` → `walker.py` → `engine.py` → `correlat
 - Suppression: inline `# reporisk:ignore[RR00X]` in `suppress.py`.
 
 ## Invariants
-- Function-based style. The only custom classes are small immutable data records
-  (frozen dataclasses and Enums, such as `Severity`, `Location`, `Finding`).
-  Anything with behaviour is a plain function. No custom exception classes;
-  raise built-ins such as `ValueError`.
+- Plain, readable Python. Put behaviour in small functions where that's natural
+  (walker, engine, reporters, exit-code logic).
+- Classes are allowed where PLAN.md uses them: frozen dataclasses and Enums for
+  data (Severity, Location, Finding, Config, ScanResult), and the `Rule` ABC in
+  `rules/base.py`. Rules are registered in `rules/registry.py` as PLAN.md describes.
+- Config errors raise `ValueError` (as implemented in config.py). Don't add custom
+  exception classes unless I ask.
+- Don't introduce new classes beyond those in PLAN.md without asking me first.
 - Never output a raw secret. Redact matched values (like `AKIA****WXYZ`) in
   every reporter. A test asserts this.
 - RR001 pattern: `\b(AKIA|ASIA)[A-Z2-7]{16}\b`. The allowlist is opt-in.
