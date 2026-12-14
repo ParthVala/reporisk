@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from reporisk.config import Config
 from reporisk.models import Location, Severity, make_finding
 from reporisk.rules.base import Rule, rule_applies
 from reporisk.rules.registry import RULES
@@ -17,7 +18,7 @@ METADATA = {
 }
 
 
-def flag_file(source):
+def flag_file(source, config):
     yield make_finding(
         rule_id="TEST001",
         title="Test rule",
@@ -35,7 +36,7 @@ def test_rule_holds_metadata_and_runs_check():
     rule = Rule(**METADATA, check=flag_file)
 
     assert {name: getattr(rule, name) for name in METADATA} == METADATA
-    assert [f.location.path for f in rule.check(source_file("app.py"))] == ["app.py"]
+    assert [f.location.path for f in rule.check(source_file("app.py"), Config())] == ["app.py"]
 
 
 def test_applies_to_defaults_to_none():

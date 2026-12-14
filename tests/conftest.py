@@ -8,7 +8,7 @@ from reporisk.models import Location, Severity, make_finding
 from reporisk.rules.base import Rule
 
 
-def _check_for_marker(source):
+def _check_for_marker(source, config):
     for number, line in enumerate(source.text.splitlines(), start=1):
         if "FAKE_MARKER" in line:
             yield make_finding(

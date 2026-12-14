@@ -27,7 +27,7 @@ def finding(rule_id, path, severity=Severity.HIGH):
     )
 
 
-def explode(source):
+def explode(*args):
     raise RuntimeError("boom")
 
 
@@ -45,11 +45,28 @@ def test_collects_findings_from_every_file(tmp_path, fake_rule):
 
 def test_runs_every_rule(tmp_path, fake_rule):
     write(tmp_path, "a.txt")
-    other = replace(fake_rule, id="TEST002", check=lambda s: [finding("TEST002", s.rel_path)])
+    other = replace(fake_rule, id="TEST002", check=lambda s, c: [finding("TEST002", s.rel_path)])
 
     result = scan(tmp_path, Config(), (fake_rule, other))
 
     assert [f.rule_id for f in result.findings] == ["TEST001", "TEST002"]
+
+
+def test_check_receives_the_scan_config(tmp_path, fake_rule):
+    write(tmp_path, "a.txt")
+    write(tmp_path, "b.txt")
+    config = Config(max_file_size=100)
+    received = []
+
+    def check(source, config):
+        received.append(config)
+        return []
+
+    result = scan(tmp_path, config, (replace(fake_rule, check=check),))
+
+    assert result.warnings == ()
+    assert len(received) == 2
+    assert all(item is config for item in received)
 
 
 def test_rule_only_sees_files_it_applies_to(tmp_path, fake_rule):
@@ -112,7 +129,7 @@ def test_findings_are_sorted_by_severity_then_path(tmp_path, fake_rule):
     write(tmp_path, "a.txt")
     write(tmp_path, "b.txt")
 
-    def check(source):
+    def check(source, config):
         severity = Severity.CRITICAL if source.rel_path == "b.txt" else Severity.LOW
         return [finding("TEST001", source.rel_path, severity)]
 
@@ -139,7 +156,7 @@ def test_raising_rule_warns_and_scan_continues(tmp_path, fake_rule):
 def test_findings_before_a_failure_are_kept(tmp_path, fake_rule):
     write(tmp_path, "a.txt")
 
-    def check(source):
+    def check(source, config):
         yield finding("TEST001", source.rel_path)
         raise RuntimeError("boom")
 
@@ -162,7 +179,7 @@ def test_raising_applies_to_warns_and_scan_continues(tmp_path, fake_rule):
 def test_warning_omits_the_exception_message(tmp_path, fake_rule):
     write(tmp_path, "a.txt", "made-up-secret-value\n")
 
-    def check(source):
+    def check(source, config):
         raise ValueError(f"cannot parse {source.text}")
 
     result = scan(tmp_path, Config(), (replace(fake_rule, check=check),))

@@ -59,8 +59,8 @@ def test_clean_repo_exits_0(tmp_path, use_rules, fake_rule):
     [(Severity.MEDIUM, 0), (Severity.HIGH, 1), (Severity.CRITICAL, 1)],
 )
 def test_exit_code_follows_severity(tmp_path, use_rules, fake_rule, severity, expected):
-    def check(source):
-        for found in fake_rule.check(source):
+    def check(source, config):
+        for found in fake_rule.check(source, config):
             yield make_finding(
                 rule_id=found.rule_id,
                 title=found.title,

@@ -54,6 +54,7 @@ class Finding:
     risk_score: int
     snippet: str | None = None
     related: tuple[Finding, ...] = ()
+    allowlisted: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ class ScanResult:
     files_scanned: int = 0
     skipped: tuple[tuple[str, str], ...] = ()
     warnings: tuple[str, ...] = ()
+    allowlisted: int = 0
 
 
 def make_finding(

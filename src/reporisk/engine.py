@@ -32,7 +32,7 @@ def scan(root: Path, config: Config, rules: Sequence[Rule] = RULES) -> ScanResul
             continue
         files_scanned += 1
         for rule in rules:
-            _run_rule(rule, item, findings, warnings)
+            _run_rule(rule, item, config, findings, warnings)
 
     return make_scan_result(
         findings=findings,
@@ -42,12 +42,18 @@ def scan(root: Path, config: Config, rules: Sequence[Rule] = RULES) -> ScanResul
     )
 
 
-def _run_rule(rule: Rule, source: SourceFile, findings: list[Finding], warnings: list[str]) -> None:
+def _run_rule(
+    rule: Rule,
+    source: SourceFile,
+    config: Config,
+    findings: list[Finding],
+    warnings: list[str],
+) -> None:
     """Add one rule's findings for one file, or a warning if the rule raises."""
     try:
         if rule_applies(rule, source):
             # One at a time, so findings yielded before a failure are kept.
-            for finding in rule.check(source):
+            for finding in rule.check(source, config):
                 findings.append(finding)
     except Exception as error:
         # Only the type: an exception message can quote the file, secrets included.
