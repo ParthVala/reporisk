@@ -6,7 +6,7 @@ as text, JSON, or SARIF. It's a learning project, built to practise Claude
 Code. The full design and milestones (M0–M8) are in `PLAN.md`.
 
 ## Status
-M1 in progress: steps 1 (models), 2 (config loader) and 3 (file walker) done. Update this line as milestones finish.
+M1 in progress: steps 1 (models), 2 (config loader), 3 (file walker) and 4 (rule record and registry) done. Update this line as milestones finish.
 
 ## Commands (once scaffolded in M0)
 - Setup: `python3 -m venv .venv && source .venv/bin/activate && pip install -e '.[dev]'`
@@ -33,7 +33,7 @@ Pipeline: `cli.py` → `config.py` → `walker.py` → `engine.py` → `correlat
 - Plain, readable Python. Put behaviour in small functions where that's natural
   (walker, engine, reporters, exit-code logic).
 - Classes are allowed where PLAN.md uses them: frozen dataclasses and Enums for
-  data (Severity, Location, Finding, Config, ScanResult), and the `Rule` ABC in
+  data (Severity, Location, Finding, Config, ScanResult), and the `Rule` record in
   `rules/base.py`. Rules are registered in `rules/registry.py` as PLAN.md describes.
 - Config errors raise `ValueError` (as implemented in config.py). Don't add custom
   exception classes unless I ask.
