@@ -27,8 +27,8 @@ reporisk/
 │   ├── walker.py             # file discovery: honors .gitignore-ish excludes, skips binaries/large files, .git/
 │   ├── engine.py             # loads rules, dispatches files by type, collects findings
 │   ├── rules/
-│   │   ├── base.py           # Rule ABC: id, title, severity, description, remediation, applies_to(), check()
-│   │   ├── registry.py       # explicit rule registration
+│   │   ├── base.py           # frozen Rule record: id, title, severity, description, remediation, check, optional applies_to
+│   │   ├── registry.py       # explicit list of Rule records
 │   │   ├── secrets.py        # RR001–RR003
 │   │   └── terraform_aws.py  # RR004–RR008
 │   ├── parsers/
@@ -85,7 +85,7 @@ Notes:
 
 ## Milestones
 1. **M0: Scaffold.** pyproject, package layout, `reporisk --version`, pytest setup, `.gitignore`, README stub. Remove `test.txt`, with the user's okay.
-2. **M1: Core engine.** models (including `risk_score` and `related`), config loader, file walker (exclusions, binary and size skipping), Rule base and registry, engine, text reporter, exit codes.
+2. **M1: Core engine.** models (including `risk_score` and `related`), config loader, file walker (exclusions, binary and size skipping), Rule record and registry, engine, text reporter, exit codes.
 3. **M2: Secret rules.** RR001–RR003 with redaction, entropy helper, the RR001 allowlist plus `--no-allowlist`, fixtures and tests (the example key is flagged without the allowlist and skipped with it).
 4. **M3: Terraform parsing.** hcl2 wrapper, resource normalization, line-number mapping, graceful handling of parse errors (reported as a warning, not a crash).
 5. **M4: Terraform rules.** RR004–RR008 with fixtures and tests, including RR006 tiers: `*` → HIGH, `iam:*` → HIGH, `s3:*` → MEDIUM, `s3:GetObject` → no finding, and `s3:*` on a specific ARN → no finding.

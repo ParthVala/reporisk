@@ -19,7 +19,9 @@ M0 (scaffold) done. Update this line as milestones finish.
 ## Architecture (src layout, `src/reporisk/`)
 Pipeline: `cli.py` → `config.py` → `walker.py` → `engine.py` → `correlate.py`
 (runs over all findings after the rules) → `reporters/{text,json,sarif}.py`.
-- Rules subclass `Rule` in `rules/base.py`, registered explicitly in `rules/registry.py`.
+- Each rule is a frozen `Rule` record (`rules/base.py`) holding metadata, a `check`
+  function and an optional `applies_to` function. `rules/registry.py` is an
+  explicit list of those records.
 - Secret rules RR001–RR003: `rules/secrets.py`. Terraform rules RR004–RR008:
   `rules/terraform_aws.py`, using `parsers/terraform.py` (python-hcl2 wrapper).
   A parse error is a warning, never a crash.
@@ -28,6 +30,10 @@ Pipeline: `cli.py` → `config.py` → `walker.py` → `engine.py` → `correlat
 - Suppression: inline `# reporisk:ignore[RR00X]` in `suppress.py`.
 
 ## Invariants
+- Function-based style. The only custom classes are small immutable data records
+  (frozen dataclasses and Enums, such as `Severity`, `Location`, `Finding`).
+  Anything with behaviour is a plain function. No custom exception classes;
+  raise built-ins such as `ValueError`.
 - Never output a raw secret. Redact matched values (like `AKIA****WXYZ`) in
   every reporter. A test asserts this.
 - RR001 pattern: `\b(AKIA|ASIA)[A-Z2-7]{16}\b`. The allowlist is opt-in.
