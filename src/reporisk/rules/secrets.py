@@ -1,9 +1,14 @@
-"""Secret detection (RR001-RR003): for now, the helpers that keep secrets out of reports."""
+"""Secret detection (RR001-RR003): for now RR002, and the helpers that redact snippets."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+
+from reporisk.config import Config
+from reporisk.models import Finding, Location, Severity, make_finding
+from reporisk.rules.base import Rule
+from reporisk.walker import SourceFile
 
 MASK = "****"
 MAX_SNIPPET_LENGTH = 200
@@ -27,6 +32,22 @@ ASSIGNMENT_PATTERN = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+
+
+PRIVATE_KEY_PATTERN = re.compile(
+    r"-----BEGIN (?:(?:(?P<type>RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY"
+    r"|(?P<pgp>PGP) PRIVATE KEY BLOCK)-----"
+)
+# How the message names each type. None is a header with no type in it.
+PRIVATE_KEY_TYPES = {
+    "RSA": "RSA",
+    "EC": "EC",
+    "DSA": "DSA",
+    "OPENSSH": "OpenSSH",
+    "ENCRYPTED": "encrypted PKCS#8",
+    "PGP": "PGP",
+    None: "PKCS#8",
+}
 
 
 def redact(value: str) -> str:
@@ -80,3 +101,29 @@ def _numbered_lines(text: str) -> Iterator[tuple[int, str]]:
     characters, which would shift the line numbers.
     """
     yield from enumerate(text.split("\n"), start=1)
+
+
+def _check_private_key(source: SourceFile, config: Config) -> Iterator[Finding]:
+    """RR002: one finding per private key header."""
+    for number, line in _numbered_lines(source.text):
+        for match in PRIVATE_KEY_PATTERN.finditer(line):
+            key_type = PRIVATE_KEY_TYPES[match["type"] or match["pgp"]]
+            yield make_finding(
+                rule_id=PRIVATE_KEY_RULE.id,
+                title=PRIVATE_KEY_RULE.title,
+                severity=PRIVATE_KEY_RULE.severity,
+                location=Location(source.rel_path, number, match.start() + 1),
+                message=f"Private key committed ({key_type}).",
+                # The header alone: the key body can be on the same line.
+                snippet=_redact_line(match.group()),
+            )
+
+
+PRIVATE_KEY_RULE = Rule(
+    id="RR002",
+    title="Private key material",
+    severity=Severity.CRITICAL,
+    description="A private key header in a file in the repository.",
+    remediation="Replace the key pair, remove the key from the repository and its git history.",
+    check=_check_private_key,
+)

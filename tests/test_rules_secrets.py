@@ -1,8 +1,15 @@
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
+from reporisk.config import Config
+from reporisk.engine import scan
+from reporisk.models import Severity
+from reporisk.reporters.text import render
+from reporisk.rules.registry import RULES
 from reporisk.rules.secrets import _numbered_lines, _redact_line, redact
+from reporisk.walker import SourceFile
 
 FIXTURES = Path(__file__).parent / "fixtures" / "secrets"
 
@@ -90,3 +97,80 @@ def test_numbered_lines_splits_on_newline_only():
     text = "a\r\nb\x0cc d\re"
 
     assert list(_numbered_lines(text)) == [(1, "a\r"), (2, "b\x0cc d\re")]
+
+
+def run_rule(rule_id, name):
+    """One registered rule's findings for one fixture."""
+    [rule] = [rule for rule in RULES if rule.id == rule_id]
+    path = FIXTURES / name
+    return list(rule.check(SourceFile(path, name, path.read_text()), Config()))
+
+
+def header(label):
+    # Built here so that no private key header is written out in this file.
+    return f"-----BEGIN {label}-----"
+
+
+# Line, column, header label and the key type named in the message, for rr002_positive.txt.
+PRIVATE_KEYS = [
+    (2, 1, "RSA PRIVATE KEY", "RSA"),
+    (5, 1, "EC PRIVATE KEY", "EC"),
+    (8, 1, "DSA PRIVATE KEY", "DSA"),
+    (11, 1, "OPENSSH PRIVATE KEY", "OpenSSH"),
+    (14, 1, "ENCRYPTED PRIVATE KEY", "encrypted PKCS#8"),
+    (17, 1, "PRIVATE KEY", "PKCS#8"),
+    (20, 1, "PGP PRIVATE KEY BLOCK", "PGP"),
+    (23, 18, "PRIVATE KEY", "PKCS#8"),
+    (24, 3, "RSA PRIVATE KEY", "RSA"),
+    (24, 38, "EC PRIVATE KEY", "EC"),
+]
+
+
+def test_rr002_reports_one_finding_per_header():
+    findings = run_rule("RR002", "rr002_positive.txt")
+
+    assert [(f.location.line, f.location.column, f.message) for f in findings] == [
+        (line, column, f"Private key committed ({kind}).") for line, column, _, kind in PRIVATE_KEYS
+    ]
+    assert {f.location.path for f in findings} == {"rr002_positive.txt"}
+
+
+def test_rr002_snippet_is_the_header_only():
+    findings = run_rule("RR002", "rr002_positive.txt")
+
+    assert [f.snippet for f in findings] == [header(label) for _, _, label, _ in PRIVATE_KEYS]
+
+
+def test_rr002_findings_are_critical():
+    findings = run_rule("RR002", "rr002_positive.txt")
+
+    assert {(f.rule_id, f.severity, f.risk_score) for f in findings} == {
+        ("RR002", Severity.CRITICAL, 9)
+    }
+
+
+def test_rr002_never_quotes_the_key_body():
+    findings = run_rule("RR002", "rr002_positive.txt")
+
+    assert findings
+    assert all("MadeUp" not in f.message + f.snippet for f in findings)
+
+
+def test_rr002_ignores_public_keys_certificates_and_prose():
+    assert run_rule("RR002", "rr002_negative.txt") == []
+
+
+def test_rr002_is_registered_as_critical():
+    assert [rule.severity for rule in RULES if rule.id == "RR002"] == [Severity.CRITICAL]
+
+
+def test_scan_reports_private_keys_without_their_bodies():
+    result = scan(FIXTURES, Config())
+    console = Console(width=200)
+    with console.capture() as capture:
+        render(result, console)
+
+    assert len([f for f in result.findings if f.rule_id == "RR002"]) == len(PRIVATE_KEYS)
+    assert result.warnings == ()
+    assert "RR002" in capture.get()
+    assert "MadeUp" not in capture.get()
