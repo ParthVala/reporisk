@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,12 @@ from reporisk.engine import scan
 from reporisk.models import Severity
 from reporisk.reporters.text import render
 from reporisk.rules.registry import RULES
-from reporisk.rules.secrets import _numbered_lines, _redact_line, redact
+from reporisk.rules.secrets import (
+    KEY_ID_PATTERN,
+    _numbered_lines,
+    _redact_line,
+    redact,
+)
 from reporisk.walker import SourceFile
 
 FIXTURES = Path(__file__).parent / "fixtures" / "secrets"
@@ -174,3 +180,85 @@ def test_scan_reports_private_keys_without_their_bodies():
     assert result.warnings == ()
     assert "RR002" in capture.get()
     assert "MadeUp" not in capture.get()
+
+
+# Line, column and redacted key ID, for rr001_positive.env.
+ACCESS_KEYS = [
+    (2, 19, "AKIA****MPLE"),
+    (4, 20, "ASIA****3333"),
+    (5, 6, "AKIA****4444"),
+    (5, 27, "AKIA****5555"),
+    (6, 11, "AKIA****2222"),
+    (7, 24, "AKIA****6666"),
+    (8, 1, "AKIA****7777"),
+]
+
+
+def test_rr001_reports_one_finding_per_key_id():
+    findings = run_rule("RR001", "rr001_positive.env")
+
+    assert [(f.location.line, f.location.column, f.message) for f in findings] == [
+        (line, column, f"AWS access key ID committed ({masked}).")
+        for line, column, masked in ACCESS_KEYS
+    ]
+    assert {f.location.path for f in findings} == {"rr001_positive.env"}
+
+
+def test_rr001_snippet_is_the_redacted_key_id_only():
+    findings = run_rule("RR001", "rr001_positive.env")
+
+    assert [f.snippet for f in findings] == [masked for _, _, masked in ACCESS_KEYS]
+
+
+def test_rr001_findings_are_critical():
+    findings = run_rule("RR001", "rr001_positive.env")
+
+    assert {(f.rule_id, f.severity, f.risk_score) for f in findings} == {
+        ("RR001", Severity.CRITICAL, 9)
+    }
+
+
+def test_rr001_ignores_near_misses():
+    assert run_rule("RR001", "rr001_negative.txt") == []
+
+
+def test_rr001_is_registered_as_critical():
+    assert [rule.severity for rule in RULES if rule.id == "RR001"] == [Severity.CRITICAL]
+
+
+def test_scan_reports_access_keys_without_raw_values():
+    result = scan(FIXTURES, Config())
+    console = Console(width=200)
+    with console.capture() as capture:
+        render(result, console)
+
+    text = (FIXTURES / "rr001_positive.env").read_text()
+    lines = fixture_lines("rr001_positive.env")
+    key_ids = [match.group() for match in KEY_ID_PATTERN.finditer(text)]
+    # The secret access keys: after the "=" on one line, after the space on another.
+    secrets = [lines[1].split("=")[1], lines[-1].split()[1]]
+    found = [
+        f
+        for f in result.findings
+        if f.rule_id == "RR001" and f.location.path == "rr001_positive.env"
+    ]
+
+    assert len(found) == len(key_ids) == len(ACCESS_KEYS)
+    assert result.warnings == ()
+    assert "RR001" in capture.get()
+    assert all(value not in capture.get() for value in [*key_ids, *secrets])
+
+
+def test_rr001_is_fast_on_a_very_long_line(tmp_path):
+    # Built from parts so that no key ID is written out in this file.
+    near_miss = "AKIA" + "A" * 15
+    key_id = "AKIA" + "A" * 16
+    text = f"{near_miss} " * 50_000 + key_id
+    [rule] = [rule for rule in RULES if rule.id == "RR001"]
+    source = SourceFile(tmp_path / "long.txt", "long.txt", text)
+
+    start = time.perf_counter()
+    findings = list(rule.check(source, Config()))
+
+    assert time.perf_counter() - start < 5
+    assert [f.location.column for f in findings] == [len(text) - len(key_id) + 1]

@@ -7,7 +7,9 @@ Code. The full design and milestones (M0–M8) are in `PLAN.md`.
 
 ## Status
 M1 (core engine) done. M2 commits 1–5 (default excluded directories, unreadable
-files exit 2, `check(source, config)`, redaction and line helpers, RR002) done. Update this line as milestones finish.
+files exit 2, `check(source, config)`, redaction and line helpers, RR002) and RR001 (key ID only) done.
+v1 scope was cut: see "Scope cut" at the end of `PLAN.md`, which wins over earlier
+sections and over this file. Update this line as milestones finish.
 
 ## Commands (once scaffolded in M0)
 - Setup: `python3 -m venv .venv && source .venv/bin/activate && pip install -e '.[dev]'`

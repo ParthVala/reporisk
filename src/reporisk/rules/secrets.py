@@ -1,4 +1,4 @@
-"""Secret detection (RR001-RR003): for now RR002, and the helpers that redact snippets."""
+"""Secret detection (RR001-RR003): for now RR001 and RR002, and the helpers that redact snippets."""
 
 from __future__ import annotations
 
@@ -103,6 +103,22 @@ def _numbered_lines(text: str) -> Iterator[tuple[int, str]]:
     yield from enumerate(text.split("\n"), start=1)
 
 
+def _check_access_key(source: SourceFile, config: Config) -> Iterator[Finding]:
+    """RR001: one finding per AWS access key ID."""
+    for number, line in _numbered_lines(source.text):
+        for match in KEY_ID_PATTERN.finditer(line):
+            # The key ID alone: a bare secret key elsewhere on the line wouldn't be masked.
+            masked = _redact_line(match.group())
+            yield make_finding(
+                rule_id=ACCESS_KEY_RULE.id,
+                title=ACCESS_KEY_RULE.title,
+                severity=ACCESS_KEY_RULE.severity,
+                location=Location(source.rel_path, number, match.start() + 1),
+                message=f"AWS access key ID committed ({masked}).",
+                snippet=masked,
+            )
+
+
 def _check_private_key(source: SourceFile, config: Config) -> Iterator[Finding]:
     """RR002: one finding per private key header."""
     for number, line in _numbered_lines(source.text):
@@ -117,6 +133,16 @@ def _check_private_key(source: SourceFile, config: Config) -> Iterator[Finding]:
                 # The header alone: the key body can be on the same line.
                 snippet=_redact_line(match.group()),
             )
+
+
+ACCESS_KEY_RULE = Rule(
+    id="RR001",
+    title="AWS access key ID",
+    severity=Severity.CRITICAL,
+    description="An AWS access key ID in a file in the repository.",
+    remediation="Deactivate and rotate the key, then remove it from the repository and history.",
+    check=_check_access_key,
+)
 
 
 PRIVATE_KEY_RULE = Rule(

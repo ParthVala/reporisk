@@ -181,3 +181,22 @@ Each step: failing tests, then code, then `pytest` and `ruff check .`.
 10. No-raw-secret test and the CLAUDE.md status line
 
 Note: GitHub secret scanning may flag the fake private-key headers in the RR002 fixture on push.
+
+## Scope cut
+Where this conflicts with earlier sections, this section wins.
+
+### In v1
+- **RR001:** the access key ID only, redacted. No nearby-secret pairing and no allowlist.
+- **RR002:** done.
+- **Terraform parsing.**
+- **RR005** and **RR006.**
+- **RR004**, if time allows.
+- **RRC001** correlation, triggered by RR001 + RR006.
+- **Output:** text and JSON.
+
+### Later
+- RR003, RR007 and RR008
+- The allowlist and `--no-allowlist`
+- Suppressions
+- `--rules` and `--exclude`
+- SARIF
