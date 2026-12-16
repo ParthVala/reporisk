@@ -7,6 +7,7 @@ from pathlib import Path
 
 from reporisk.config import Config
 from reporisk.models import Finding, ScanResult, make_scan_result
+from reporisk.parsers.terraform import parse_terraform
 from reporisk.rules.base import Rule, rule_applies
 from reporisk.rules.registry import RULES
 from reporisk.walker import UNREADABLE, Skipped, SourceFile, walk
@@ -15,8 +16,9 @@ from reporisk.walker import UNREADABLE, Skipped, SourceFile, walk
 def scan(root: Path, config: Config, rules: Sequence[Rule] = RULES) -> ScanResult:
     """Run every applicable rule on every file under `root`.
 
-    A rule that raises, or a path that can't be read, becomes a warning and the
-    scan carries on. Raises OSError if `root` itself can't be listed.
+    A rule that raises, a path that can't be read, or a `.tf` file that can't be
+    parsed becomes a warning and the scan carries on. Raises OSError if `root`
+    itself can't be listed.
     """
     findings: list[Finding] = []
     skipped: list[tuple[str, str]] = []
@@ -31,6 +33,7 @@ def scan(root: Path, config: Config, rules: Sequence[Rule] = RULES) -> ScanResul
                 skipped.append((item.rel_path, item.reason))
             continue
         files_scanned += 1
+        _check_terraform_parses(item, warnings)
         for rule in rules:
             _run_rule(rule, item, config, findings, warnings)
 
@@ -40,6 +43,15 @@ def scan(root: Path, config: Config, rules: Sequence[Rule] = RULES) -> ScanResul
         skipped=skipped,
         warnings=warnings,
     )
+
+
+def _check_terraform_parses(source: SourceFile, warnings: list[str]) -> None:
+    """Warn once if a `.tf` file won't parse. The rules reuse the cached result."""
+    if not source.rel_path.endswith(".tf"):
+        return
+    _, error = parse_terraform(source.text)
+    if error is not None:
+        warnings.append(f"could not parse {source.rel_path}: {error}")
 
 
 def _run_rule(

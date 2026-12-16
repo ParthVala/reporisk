@@ -1,7 +1,14 @@
+import shutil
+from dataclasses import replace
 from pathlib import Path
 
+import hcl2
 import pytest
+from click.testing import CliRunner
 
+from reporisk.cli import main
+from reporisk.config import Config
+from reporisk.engine import scan
 from reporisk.parsers.terraform import (
     TerraformBlock,
     is_unknown,
@@ -260,3 +267,111 @@ def test_policy_document_statements_are_a_list(name, actions):
     assert nested_blocks(blocks[name].body, "statement") == [
         {"actions": [action], "resources": ["*"]} for action in actions
     ]
+
+
+# Errors and engine integration
+
+
+@pytest.mark.parametrize(
+    "name, error",
+    [
+        ("broken_token.tf", "UnexpectedToken at line 3, column 10"),
+        ("broken_unclosed.tf", "UnexpectedToken at line 4, column 1"),
+        ("broken_string.tf", "UnexpectedToken at line 3, column 11"),
+    ],
+)
+def test_syntax_error(name, error):
+    assert parse_terraform((FIXTURES / name).read_text()) == ([], error)
+
+
+@pytest.fixture
+def parsed_texts(monkeypatch):
+    """The texts handed to hcl2's parser, in order, starting from an empty cache."""
+    texts = []
+    real = hcl2.parses_to_tree
+
+    def spy(text):
+        texts.append(text)
+        return real(text)
+
+    parse_terraform.cache_clear()
+    monkeypatch.setattr(hcl2, "parses_to_tree", spy)
+    yield texts
+    parse_terraform.cache_clear()
+
+
+def test_error_without_a_position_is_only_the_type(monkeypatch):
+    def fail(text):
+        raise RuntimeError("made-up-secret-value")
+
+    parse_terraform.cache_clear()
+    monkeypatch.setattr(hcl2, "parses_to_tree", fail)
+    try:
+        assert parse_terraform("# FAKE\n") == ([], "RuntimeError")
+    finally:
+        parse_terraform.cache_clear()
+
+
+def test_error_never_contains_file_content(tmp_path):
+    text = (FIXTURES / "broken_with_key.tf").read_text()
+    key = text.split("@")[1].strip()
+    # Guard: hcl2's own message does quote the key, so the assertions below mean something.
+    with pytest.raises(Exception) as raised:
+        hcl2.parses_to_tree(text)
+    assert key in str(raised.value)
+
+    assert parse_terraform(text) == ([], "UnexpectedToken at line 2, column 7")
+
+    shutil.copy(FIXTURES / "broken_with_key.tf", tmp_path / "main.tf")
+    result = CliRunner().invoke(main, ["scan", str(tmp_path)])
+    assert "could not parse main.tf" in result.output
+    assert key not in result.output
+
+
+def test_broken_file_warns_once_and_scan_continues(tmp_path, monkeypatch, fake_rule):
+    monkeypatch.setattr("reporisk.rules.registry.RULES", (fake_rule,))
+    shutil.copy(FIXTURES / "broken_token.tf", tmp_path / "main.tf")
+    (tmp_path / "other.txt").write_text("FAKE_MARKER\n")
+
+    result = CliRunner().invoke(main, ["scan", str(tmp_path)])
+
+    assert result.exit_code == 2
+    assert result.output.count("could not parse") == 1
+    assert "could not parse main.tf: UnexpectedToken at line 3, column 10" in result.output
+    assert "other.txt" in result.output
+    assert "found the marker" in result.output
+
+
+def two_parsing_rules(fake_rule):
+    def check(source, config):
+        parse_terraform(source.text)
+        return []
+
+    return (replace(fake_rule, check=check), replace(fake_rule, id="TEST002", check=check))
+
+
+@pytest.mark.parametrize(
+    "name, warnings",
+    [
+        ("resource_and_data.tf", ()),
+        ("broken_token.tf", ("could not parse main.tf: UnexpectedToken at line 3, column 10",)),
+    ],
+)
+def test_parsed_once_per_scan(tmp_path, fake_rule, parsed_texts, name, warnings):
+    shutil.copy(FIXTURES / name, tmp_path / "main.tf")
+
+    result = scan(tmp_path, Config(), two_parsing_rules(fake_rule))
+
+    assert parsed_texts == [(FIXTURES / name).read_text()]
+    assert result.warnings == warnings
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "main.tf.json", "prod.tfvars", "main.tf.bak"])
+def test_other_files_are_never_parsed(tmp_path, parsed_texts, name):
+    shutil.copy(FIXTURES / "broken_token.tf", tmp_path / name)
+
+    result = scan(tmp_path, Config(), ())
+
+    assert result.files_scanned == 1
+    assert parsed_texts == []
+    assert result.warnings == ()

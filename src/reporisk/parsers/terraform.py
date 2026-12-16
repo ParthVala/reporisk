@@ -1,5 +1,6 @@
 """Thin wrapper around python-hcl2 for reading .tf files."""
 
+import functools
 import json
 from dataclasses import dataclass
 
@@ -45,13 +46,30 @@ def _blocks_of_kind(tree, data: dict, kind: str) -> list[TerraformBlock]:
     return blocks
 
 
+def _describe_error(error: Exception) -> str:
+    # Only the type and position: str(error) can quote the file, secrets included.
+    name = type(error).__name__
+    line, column = getattr(error, "line", None), getattr(error, "column", None)
+    if isinstance(line, int) and isinstance(column, int):
+        return f"{name} at line {line}, column {column}"
+    return name
+
+
+@functools.lru_cache(maxsize=32)
 def parse_terraform(text: str) -> tuple[list[TerraformBlock], str | None]:
-    """Return the top-level resource and data blocks in text, in source order."""
-    tree = hcl2.parses_to_tree(text)
-    data = hcl2.serialize(
-        hcl2.transform(tree, discard_comments=True), serialization_options=_OPTIONS
-    )
-    blocks = [block for kind in BLOCK_KINDS for block in _blocks_of_kind(tree, data, kind)]
+    """Return (blocks, error): the top-level resource and data blocks, in source order.
+
+    If text can't be parsed, blocks is empty and error says why. Results are cached,
+    so the engine and every rule share one parse of a file. Don't modify them.
+    """
+    try:
+        tree = hcl2.parses_to_tree(text)
+        data = hcl2.serialize(
+            hcl2.transform(tree, discard_comments=True), serialization_options=_OPTIONS
+        )
+        blocks = [block for kind in BLOCK_KINDS for block in _blocks_of_kind(tree, data, kind)]
+    except Exception as error:
+        return [], _describe_error(error)
     return sorted(blocks, key=lambda block: block.line), None
 
 
