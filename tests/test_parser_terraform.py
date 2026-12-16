@@ -2,7 +2,15 @@ from pathlib import Path
 
 import pytest
 
-from reporisk.parsers.terraform import TerraformBlock, nested_blocks, parse_terraform
+from reporisk.parsers.terraform import (
+    TerraformBlock,
+    is_unknown,
+    literal_int,
+    literal_str,
+    literal_strs,
+    nested_blocks,
+    parse_terraform,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "terraform"
 
@@ -68,3 +76,99 @@ def test_other_top_level_blocks_ignored():
 @pytest.mark.parametrize("text", ["", (FIXTURES / "comment_only.tf").read_text()])
 def test_no_blocks_no_error(text):
     assert parse_terraform(text) == ([], None)
+
+
+# Unknown values
+
+
+@pytest.mark.parametrize(
+    "attribute, unknown",
+    [
+        ("from_var", True),
+        ("from_template", True),
+        ("from_partial", True),
+        ("from_local", True),
+        ("from_resource", True),
+        ("plain", False),
+        ("number", False),
+        ("flag", False),
+    ],
+)
+def test_is_unknown(attribute, unknown):
+    [block] = parse_fixture("unknown_values.tf")
+    assert is_unknown(block.body[attribute]) is unknown
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("10.0.0.0/8", "10.0.0.0/8"),
+        ("", ""),
+        ("${var.x}", None),
+        ("prefix-${var.x}", None),
+        (22, None),
+        (True, None),
+        (["10.0.0.0/8"], None),
+    ],
+)
+def test_literal_str(value, expected):
+    assert literal_str(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (["10.0.0.0/8", "${var.x}", "::/0"], ["10.0.0.0/8", "::/0"]),
+        (["${var.x}", "${local.y}"], []),
+        ([], []),
+        ("s3:*", ["s3:*"]),
+        ("${var.x}", []),
+        ([22, True, "s3:*"], ["s3:*"]),
+        (None, []),
+    ],
+)
+def test_literal_strs(value, expected):
+    assert literal_strs(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (22, 22),
+        ("22", 22),
+        (-1, -1),
+        ("-1", -1),
+        (True, None),
+        (False, None),
+        ("${var.p}", None),
+        ("ssh", None),
+        ("", None),
+        ("2.5", None),
+        (None, None),
+    ],
+)
+def test_literal_int(value, expected):
+    result = literal_int(value)
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+def test_variable_default_is_not_used():
+    # A documented false negative: the default is 0.0.0.0/0, but nothing is resolved.
+    [block] = parse_fixture("variable_default.tf")
+    [ingress] = nested_blocks(block.body, "ingress")
+    assert literal_strs(ingress["cidr_blocks"]) == []
+
+
+def test_dynamic_ingress_is_not_an_ingress_block():
+    [block] = parse_fixture("dynamic_ingress.tf")
+    assert nested_blocks(block.body, "ingress") == []
+
+
+def test_nested_blocks_missing():
+    assert nested_blocks({"name": "fake-web"}, "ingress") == []
+
+
+def test_nested_blocks_unknown():
+    [block] = parse_fixture("unknown_ingress.tf")
+    assert nested_blocks(block.body, "ingress") == []

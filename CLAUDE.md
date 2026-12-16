@@ -7,7 +7,9 @@ Code. The full design and milestones (M0–M8) are in `PLAN.md`.
 
 ## Status
 M1 (core engine) done. M2 done for v1 scope (RR001 key ID only, RR002; RR003 and
-the allowlist are Later). Next: M3 (Terraform parsing).
+the allowlist are Later). M3 (Terraform parsing) in progress: commits 1–2 done
+(`parse_terraform`, value helpers). Next: M3 commit 3 (`policy_document`), then
+commit 4 (parse errors and the engine warning).
 v1 scope was cut: see "Scope cut" at the end of `PLAN.md`, which wins over earlier
 sections and over this file. Update this line as milestones finish.
 

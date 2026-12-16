@@ -55,5 +55,41 @@ def parse_terraform(text: str) -> tuple[list[TerraformBlock], str | None]:
 
 
 def nested_blocks(body: dict, name: str) -> list[dict]:
-    """The nested blocks called name, such as every `ingress` in a security group."""
-    return body.get(name, [])
+    """The nested blocks called name, such as every `ingress` in a security group.
+
+    Empty if the block is missing or unknown (`ingress = var.rules`).
+    """
+    value = body.get(name, [])
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def is_unknown(value: object) -> bool:
+    """True if value is, or contains, an expression we don't evaluate, like `${var.x}`."""
+    return isinstance(value, str) and "${" in value
+
+
+def literal_str(value: object) -> str | None:
+    if not isinstance(value, str) or is_unknown(value):
+        return None
+    return value
+
+
+def literal_strs(value: object) -> list[str]:
+    """The literal strings in a string or a list. Unknown items are dropped."""
+    items = value if isinstance(value, list) else [value]
+    return [item for item in items if literal_str(item) is not None]
+
+
+def literal_int(value: object) -> int | None:
+    # bool is a subclass of int, and `true` is not a port number.
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        digits = value.removeprefix("-")
+        if digits.isascii() and digits.isdigit():
+            return int(value)
+    return None
