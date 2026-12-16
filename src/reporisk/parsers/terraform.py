@@ -1,5 +1,6 @@
 """Thin wrapper around python-hcl2 for reading .tf files."""
 
+import json
 from dataclasses import dataclass
 
 import hcl2
@@ -93,3 +94,50 @@ def literal_int(value: object) -> int | None:
         if digits.isascii() and digits.isdigit():
             return int(value)
     return None
+
+
+def _json_value(text: str) -> object:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def _unescape_indented_heredoc(text: str) -> str | None:
+    """Undo hcl2's escaping of `\\` and `"` in the text of a `<<-` heredoc."""
+    # The text is the inside of a JSON string literal, apart from its raw newlines,
+    # which strict=False allows.
+    try:
+        return json.loads(f'"{text}"', strict=False)
+    except ValueError:
+        return None
+
+
+def _jsonencode_argument(text: str) -> object:
+    """The value inside `${jsonencode(...)}`, or None if text isn't one we can parse."""
+    prefix, suffix = "${jsonencode(", ")}"
+    if not (text.startswith(prefix) and text.endswith(suffix)):
+        return None
+    argument = text[len(prefix) : -len(suffix)]
+    try:
+        return hcl2.loads(f"x = {argument}\n", serialization_options=_OPTIONS).get("x")
+    except Exception:
+        return None
+
+
+def policy_document(value: object) -> dict | None:
+    """The policy in value: a JSON string, a heredoc or `jsonencode({...})`.
+
+    None if the value is unknown or won't parse. The value is decoded before anything
+    is checked for unknowns, because one `${var.arn}` inside a policy must not hide
+    its literal statements. Callers read the values through the helpers above.
+    """
+    if not isinstance(value, str):
+        return None
+    document = _jsonencode_argument(value)
+    if document is None:
+        document = _json_value(value)
+    if document is None:
+        unescaped = _unescape_indented_heredoc(value)
+        document = _json_value(unescaped) if unescaped is not None else None
+    return document if isinstance(document, dict) else None

@@ -10,6 +10,7 @@ from reporisk.parsers.terraform import (
     literal_strs,
     nested_blocks,
     parse_terraform,
+    policy_document,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "terraform"
@@ -172,3 +173,90 @@ def test_nested_blocks_missing():
 def test_nested_blocks_unknown():
     [block] = parse_fixture("unknown_ingress.tf")
     assert nested_blocks(block.body, "ingress") == []
+
+
+# Policy decoding
+
+
+def policies(name):
+    """The `policy` attribute of each block in a fixture, by block name."""
+    return {b.name: b.body["policy"] for b in parse_fixture(name)}
+
+
+READ_STATEMENT = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}
+READ_POLICY = {"Version": "2012-10-17", "Statement": [READ_STATEMENT]}
+
+
+@pytest.mark.parametrize("name", ["plain", "indented"])
+def test_policy_from_heredoc(name):
+    assert policy_document(policies("policy_heredoc.tf")[name]) == READ_POLICY
+
+
+def test_policy_from_indented_heredoc_with_escapes():
+    value = policies("policy_heredoc_escapes.tf")["escapes"]
+    assert policy_document(value) == {
+        "Sid": 'say "hi"',
+        "Path": "made\\up",
+        "Note": "two\nlines",
+    }
+
+
+def test_policy_from_quoted_string():
+    assert policy_document(policies("policy_quoted.tf")["quoted"]) == READ_POLICY
+
+
+def test_policy_from_jsonencode():
+    assert policy_document(policies("policy_jsonencode.tf")["encoded"]) == {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:ListBucket"],
+                "Resource": "*",
+                "Condition": {
+                    "NumericLessThan": {"s3:max-keys": 10},
+                    "Bool": {"aws:SecureTransport": True},
+                },
+            },
+            {"Effect": "Deny", "Action": "s3:DeleteBucket", "Resource": "*"},
+        ],
+    }
+
+
+@pytest.mark.parametrize("name", ["local_ref", "merged", "data_ref", "var_ref"])
+def test_policy_unknown(name):
+    assert policy_document(policies("policy_unknown.tf")[name]) is None
+
+
+def test_policy_broken_json():
+    assert policy_document(policies("policy_broken.tf")["broken"]) is None
+
+
+@pytest.mark.parametrize("value", ["", "[]", "null", "22", '"text"', None, 22, ["{}"], {}])
+def test_policy_not_an_object(value):
+    assert policy_document(value) is None
+
+
+@pytest.mark.parametrize("name", ["heredoc", "indented", "quoted", "encoded"])
+def test_policy_unknown_value_does_not_hide_literal_ones(name):
+    # The raw value contains `${`, so checking is_unknown before decoding would
+    # throw away the literal Action "*".
+    document = policy_document(policies("policy_mixed.tf")[name])
+    assert document is not None
+    admin, read = document["Statement"]
+
+    assert literal_str(admin["Action"]) == "*"
+    assert literal_str(admin["Resource"]) == "*"
+    assert literal_str(read["Action"]) == "s3:GetObject"
+    assert is_unknown(read["Resource"])
+    assert literal_str(read["Resource"]) is None
+
+
+@pytest.mark.parametrize(
+    "name, actions", [("one", ["s3:GetObject"]), ("two", ["s3:GetObject", "s3:ListBucket"])]
+)
+def test_policy_document_statements_are_a_list(name, actions):
+    blocks = {b.name: b for b in parse_fixture("policy_statements.tf")}
+    assert nested_blocks(blocks[name].body, "statement") == [
+        {"actions": [action], "resources": ["*"]} for action in actions
+    ]
