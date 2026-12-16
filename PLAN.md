@@ -190,13 +190,146 @@ Where this conflicts with earlier sections, this section wins.
 - **RR002:** done.
 - **Terraform parsing.**
 - **RR005** and **RR006.**
-- **RR004**, if time allows.
 - **RRC001** correlation, triggered by RR001 + RR006.
-- **Output:** text and JSON.
+- **Output:** text and JSON. `--format text|json` will be added with JSON output.
+- **`--fail-on`** is kept (not built yet).
+- **`--output`** is dropped. Use shell redirection instead.
 
 ### Later
-- RR003, RR007 and RR008
+- RR003, RR004, RR007 and RR008
 - The allowlist and `--no-allowlist`
 - Suppressions
 - `--rules` and `--exclude`
 - SARIF
+
+## M3 detail
+Approved plan for M3, limited to what RR005 and RR006 need. It follows the Scope cut.
+Where it differs from the sections above, this section wins.
+
+### Library
+- **python-hcl2**, pinned to `python-hcl2>=8,<9` in `pyproject.toml`. Its output
+  format changed between major versions. Notes from 8.2.0:
+  - It keeps string quotes unless `strip_string_quotes=True` is set.
+  - It wraps expressions in `${…}`.
+  - It returns `jsonencode({...})` as one opaque string.
+  - It never adds `__start_line__` to the output, though the parse tree has positions.
+- Parse once: `parses_to_tree(text)` gives the tree and its line numbers, then
+  `serialize(transform(tree, discard_comments=True), …)` gives the dict. Options:
+  `strip_string_quotes=True`, `preserve_heredocs=False`, `explicit_blocks=False`,
+  `with_comments=False`.
+- No regex for HCL.
+
+### Representation (`parsers/terraform.py`)
+- `TerraformBlock(kind, type, name, line, body)` is a frozen dataclass, approved as a new
+  class. There is one per top-level `resource` or `data` block. `kind` is `"resource"` or
+  `"data"`. `body` is the hcl2 dict as returned. Other top-level blocks (`variable`,
+  `locals`, `provider`, `module`) are ignored.
+- `line` is the start line of the block header, read from the top-level `block` nodes of
+  the tree and matched to the dict entries by position. Findings point at the block, and
+  the message names which `ingress` or `statement` matched (for example "ingress #2").
+- Nested blocks: `ingress { }` and `ingress = [{ }]` both come back as a list of dicts.
+- Value helpers, through which rules read every value:
+  - `is_unknown(v)`: True for a string containing `${`.
+  - `literal_str(v)`: the string, or None if the value is unknown or not a string.
+  - `literal_int(v)`: an int, or a string of digits converted to int (`"22"`, `"-1"`).
+    None otherwise. A `bool` returns None, because `bool` is a subclass of `int`.
+  - `literal_strs(v)`: the literal strings in a string or list, with unknown items
+    dropped.
+  - `nested_blocks(body, name)`: a list of dicts, or `[]` if the block is missing or
+    unknown.
+  - `policy_document(v)`: a dict from a JSON string, a heredoc, or `jsonencode({...})`.
+    The `jsonencode` argument is parsed again with hcl2. Returns None if the value is
+    unknown or won't parse.
+- What M4 will read:
+  - **RR005:** `aws_security_group` ingress blocks, `aws_security_group_rule` with
+    `type = "ingress"`, and `aws_vpc_security_group_ingress_rule`.
+  - **RR006:** the `policy` attribute of `aws_iam_policy`, `aws_iam_role_policy`,
+    `aws_iam_user_policy` and `aws_iam_group_policy`, the `inline_policy` block of
+    `aws_iam_role`, and `statement` blocks of `data "aws_iam_policy_document"`.
+  - M3 itself stays generic.
+
+### Unknown values
+- **Nothing is resolved.** That covers `var.*`, `local.*`, references to other resources,
+  function calls, `count`/`for_each` and `.tfvars` files. All of these are unknown and
+  never raise a finding.
+- **A `variable` default is not used.** So `[var.cidr]` with default `"0.0.0.0/0"` gives
+  no finding. This is a known false negative.
+- **A literal string that contains `${` is unknown.** So is a `${…}` value inside a
+  decoded policy.
+- **`policy = data.aws_iam_policy_document.x.json` is unknown.** The data block is scanned
+  as its own block.
+- **`dynamic "ingress"` blocks are not seen** as `ingress`.
+- **`jsonencode(local.p)`, or a `jsonencode` argument that won't parse again,** is
+  unknown and gives no warning.
+
+### Parse errors and the engine
+- `parse_terraform(text)` returns `(blocks, error)` and is wrapped in
+  `functools.lru_cache(maxsize=32)`, keyed on the text, so each file is parsed once per
+  scan.
+- It catches any exception. `error` holds only the exception type, line and column, for
+  example `UnexpectedToken at line 1, column 29`. Never `str(exc)`, which can quote a
+  secret.
+- Only `.tf` files are parsed. `.tf.json` is Later.
+- For a `.tf` file the engine calls `parse_terraform` and adds one warning,
+  `could not parse <path>: <error>`. Rules call the same function, get the cached result,
+  and return nothing when there was an error.
+- A malformed `.tf` file therefore makes the scan exit 2, like any other warning.
+
+### Tests (`tests/test_parser_terraform.py`, written before the code)
+Fixtures go in `tests/fixtures/terraform/`. Each starts with `# FAKE` and uses made-up
+values only.
+
+**Parsing and structure**
+1. A resource and a data block become blocks with the right kind, type, name and line.
+2. Several blocks of the same type each get the correct line.
+3. Quotes are removed, numbers come back as `int` and booleans as `bool`.
+4. A single `ingress {}`, several of them, and the `ingress = [{…}]` form all give a list
+   of dicts through `nested_blocks`.
+5. Comments don't appear in `body`.
+6. `variable`, `locals`, `provider` and `module` blocks are ignored.
+7. An empty `.tf` file gives no blocks and no error.
+
+**Unknown values**
+8. `var.x`, `"${var.x}"`, `local.x` and `aws_x.y.id` are unknown.
+9. `literal_strs` keeps the literal items of a mixed list and returns `[]` for a fully
+   unknown list.
+10. `literal_int` handles `22`, `"22"`, `"-1"`, `true` (returns None) and `var.p`.
+11. A variable whose default is `0.0.0.0/0` is still unknown (the documented false
+    negative).
+12. A `dynamic "ingress"` block is not returned by `nested_blocks(body, "ingress")`.
+
+**Policy decoding**
+13. A heredoc JSON policy decodes.
+14. A quoted JSON string decodes.
+15. `jsonencode({...})` decodes, including one with lists and nested objects.
+16. `jsonencode(local.p)` and `data.….json` return None.
+17. A broken JSON heredoc returns None and raises nothing.
+18. A `${…}` value inside decoded JSON is unknown through the helpers.
+19. `aws_iam_policy_document` `statement` blocks come back as a list.
+
+**Errors and engine integration**
+20. A syntax error returns an error message with its line and column, and no blocks.
+21. The error message never contains file content: a fake key on the broken line must not
+    appear in it.
+22. A scan over a broken `.tf` gives exactly one warning, exits 2, and still reports
+    other files' findings.
+23. A `.tf` file is parsed once per scan even when two rules use it.
+24. Files that aren't `.tf` are never parsed.
+
+M4 adds a positive and a negative fixture each for RR005 and RR006.
+
+### Commit order
+Each step: failing tests, then code, then `pytest` and `ruff check .`.
+1. Pin python-hcl2, then add `parse_terraform` and `TerraformBlock` with line numbers
+   (tests 1–7).
+2. Value helpers (tests 8–12).
+3. `policy_document` (tests 13–19).
+4. Parse errors and the single engine warning (tests 20–24), then update the CLAUDE.md
+   status line.
+
+### Not in M3
+- Resolving variables, locals or modules.
+- `.tf.json` files.
+- Line numbers for nested blocks.
+- Resource types used only by RR004, RR007 and RR008.
+- The RR005 and RR006 rule logic and their fixtures, which are M4.
