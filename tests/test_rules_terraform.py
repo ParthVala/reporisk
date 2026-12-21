@@ -124,3 +124,103 @@ def test_rr005_is_fast_on_a_very_long_line():
 
     assert time.perf_counter() - start < 30
     assert len(findings) == 2_000
+
+
+def every(label):
+    return f"{label} allows every action on every resource."
+
+
+# The block header and the message of each finding in rr006_positive.tf.
+JSONENCODED = 'resource "aws_iam_policy" "jsonencoded"'
+BESIDE_UNKNOWN = 'resource "aws_iam_policy" "beside_unknown"'
+INDENTED = 'resource "aws_iam_role_policy" "indented_heredoc"'
+QUOTED = 'resource "aws_iam_user_policy" "quoted_string"'
+ONE_LINE = 'resource "aws_iam_group_policy" "two_on_one_line"'
+INLINE = 'resource "aws_iam_role" "inline"'
+DOCUMENT = 'data "aws_iam_policy_document" "documented"'
+
+WILDCARDS = [
+    (JSONENCODED, every('IAM policy "jsonencoded" statement #2')),
+    (BESIDE_UNKNOWN, every('IAM policy "beside_unknown" statement #2')),
+    (INDENTED, every('IAM policy "indented_heredoc" statement #1')),
+    (QUOTED, every('IAM policy "quoted_string" statement #1')),
+    (ONE_LINE, every('IAM policy "two_on_one_line" statement #1')),
+    (ONE_LINE, every('IAM policy "two_on_one_line" statement #2')),
+    (INLINE, every('IAM role "inline" inline policy #2 statement #1')),
+    (DOCUMENT, every('Policy document "documented" statement #1')),
+    (DOCUMENT, every('Policy document "documented" statement #3')),
+]
+
+
+def test_rr006_reports_each_full_wildcard_statement():
+    findings = check_fixture("RR006", "rr006_positive.tf")
+
+    assert [f.message for f in findings] == [message for _, message in WILDCARDS]
+    for finding, (header, _) in zip(findings, WILDCARDS, strict=True):
+        line = header_line("rr006_positive.tf", header + " {")
+        assert (finding.location.path, finding.location.line) == ("rr006_positive.tf", line)
+        assert finding.location.column == 1
+        assert finding.snippet == header
+        assert finding.severity == Severity.HIGH
+        assert finding.risk_score == 7
+
+
+def test_rr006_ignores_near_misses_and_unknown_values():
+    assert check_fixture("RR006", "rr006_negative.tf") == []
+
+
+def test_rr006_header_snippet_and_message_are_redacted():
+    # Built from parts so that no key ID is written out in this file.
+    key_id = "AKIA" + "A" * 16
+    text = (
+        f'data "aws_iam_policy_document" "{key_id}" {{\n'
+        '  statement {\n    actions = ["*"]\n    resources = ["*"]\n  }\n}\n'
+    )
+
+    [finding] = check("RR006", text)
+
+    assert key_id not in finding.snippet
+    assert key_id not in finding.message
+
+
+def test_rr006_returns_nothing_for_a_broken_file():
+    assert check_fixture("RR006", "broken_token.tf") == []
+
+
+def test_rr006_is_registered_as_high_for_tf_files_only():
+    assert rule("RR006").severity == Severity.HIGH
+    assert rule_applies(rule("RR006"), SourceFile(Path("a.tf"), "a.tf", ""))
+    assert not rule_applies(rule("RR006"), SourceFile(Path("a.txt"), "a.txt", ""))
+
+
+def test_scan_reports_wildcard_policies():
+    result = scan(FIXTURES, Config())
+    console = Console(width=200)
+    with console.capture() as capture:
+        render(result, console)
+
+    found = [f for f in result.findings if f.rule_id == "RR006"]
+    assert [f.message for f in found if f.location.path == "rr006_positive.tf"] == [
+        message for _, message in WILDCARDS
+    ]
+    assert "rr006_negative.tf" not in {f.location.path for f in found}
+    assert "RR006" in capture.get()
+    assert "MadeUp" not in capture.get()
+
+
+def test_rr006_is_fast_on_a_very_long_line():
+    # About 1 MB: near misses repeated many times, then wildcards on the same line.
+    near_miss = '{"Effect":"Allow","Action":"s3:*","Resource":["*","${var.a["b"]}"]},'
+    wildcard = '{"Effect":"Allow","Action":"*","Resource":"*"},'
+    statements = (near_miss * 12_000 + wildcard * 2_000).rstrip(",")
+    text = (
+        'resource "aws_iam_policy" "long" {\n  policy = <<EOT\n'
+        f'{{"Statement":[{statements}]}}\nEOT\n}}\n'
+    )
+    assert len(text) > 900_000
+
+    start = time.perf_counter()
+    findings = check("RR006", text)
+
+    assert time.perf_counter() - start < 30
+    assert len(findings) == 2_000
