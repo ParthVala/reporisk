@@ -1,10 +1,15 @@
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
+from reporisk import correlate
 from reporisk.config import Config
 from reporisk.engine import scan
 from reporisk.models import Location, Severity, make_finding
+from reporisk.rules.terraform_aws import IAM_WILDCARD_RULE
+
+CORRELATION = Path(__file__).parent / "fixtures" / "correlation"
 
 
 def write(root, rel_path, text="FAKE_MARKER\n"):
@@ -190,3 +195,43 @@ def test_warning_omits_the_exception_message(tmp_path, fake_rule):
 def test_missing_root_raises(tmp_path, fake_rule):
     with pytest.raises(OSError):
         scan(tmp_path / "nope", Config(), (fake_rule,))
+
+
+def test_key_and_wildcard_policy_are_correlated():
+    result = scan(CORRELATION / "positive", Config())
+
+    assert places(result) == [("RR001", "keys.env", 2), ("RR006", "infra/iam.tf", 3)]
+    assert [f.rule_id for f in result.correlated] == ["RRC001"]
+    assert result.warnings == ()
+
+
+def test_rules_left_out_of_a_scan_cannot_correlate():
+    result = scan(CORRELATION / "positive", Config(), (IAM_WILDCARD_RULE,))
+
+    assert [f.rule_id for f in result.findings] == ["RR006"]
+    assert result.correlated == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "rule_ids"),
+    [("key_only", ["RR001"]), ("policy_only", ["RR006"]), ("key_and_safe_policy", ["RR001"])],
+)
+def test_no_correlation_without_both_halves(name, rule_ids):
+    result = scan(CORRELATION / name, Config())
+
+    assert [f.rule_id for f in result.findings] == rule_ids
+    assert result.correlated == ()
+    assert result.warnings == ()
+
+
+def test_raising_correlation_warns_and_keeps_findings(monkeypatch):
+    def fail(findings):
+        raise ValueError("made-up-secret-value")
+
+    monkeypatch.setattr(correlate, "CORRELATIONS", (fail,))
+
+    result = scan(CORRELATION / "positive", Config())
+
+    assert result.warnings == ("correlation failed: ValueError",)
+    assert [f.rule_id for f in result.findings] == ["RR001", "RR006"]
+    assert result.correlated == ()

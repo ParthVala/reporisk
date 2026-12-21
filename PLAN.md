@@ -333,3 +333,119 @@ Each step: failing tests, then code, then `pytest` and `ruff check .`.
 - Line numbers for nested blocks.
 - Resource types used only by RR004, RR007 and RR008.
 - The RR005 and RR006 rule logic and their fixtures, which are M4.
+
+## M5 detail
+Approved plan for M5. It follows the Scope cut. Where it differs from the sections
+above, this section wins.
+
+### Scope-cut resolutions
+1. `--rules` is Later, so "correlation is suppressed when `--rules` excludes RR001"
+   becomes an engine test: `scan()` with only RR006 produces no RRC001.
+2. v1 RR006 reports only Action `*`, and a finding doesn't carry its actions as data.
+   The explanation says "every action (`*`)" and doesn't parse RR006's message.
+   Service wildcards will need RR006 to expose its actions.
+3. "Either severity tier": v1 RR006 is always HIGH, so only HIGH is tested.
+4. Only the text reporter is in M5. JSON is M6 and SARIF is Later.
+5. "A small list of correlation definitions" is a tuple of functions, not a new class.
+
+### Decisions
+1. **Separate field.** `ScanResult` gains `correlated: tuple[Finding, ...] = ()`, filled
+   by `make_scan_result` (sorted with `sort_findings`). RRC001 is not in `findings`, so
+   the text report doesn't print it twice. `exit_code` also counts `correlated`.
+2. **Tuple of functions.** `correlate.py` has `correlate(findings) -> tuple[Finding, ...]`,
+   which runs each function in `CORRELATIONS = (_leaked_key_with_wildcard_iam,)`. Each
+   takes every finding and returns a `Finding` or `None`. No new class.
+3. **Remediation constant.** `RRC001_REMEDIATION` (4 strings) lives in `correlate.py`,
+   looked up with `remediation_for(rule_id)`. RRC001 is not a `Rule` and isn't in the
+   registry, because it doesn't check files.
+4. **Errors become warnings.** If `correlate()` raises, the engine adds
+   `correlation failed: <ExceptionType>` (type only, no message) and keeps the rule findings.
+
+### Engine
+- `engine.scan()` calls `correlate()` once, after the file loop and before
+  `make_scan_result`. Only the rules passed to `scan()` produce findings, so filtering
+  comes first with no extra code.
+- The allowlist and suppressions (Later) must drop findings before `correlate()`, so a
+  suppressed key can't trigger RRC001. A comment records this.
+
+### The RRC001 finding
+- Added alongside the RR001 and RR006 findings, which are still reported.
+- One RRC001 per scan, however many keys and policies there are.
+- Rule ID `RRC001`, title "Leaked AWS key + over-permissive IAM policy", CRITICAL.
+- `risk_score = min(10, max(related risk scores) + 1)`, from a helper in `correlate.py`.
+- Location: the first RR001 finding's location.
+- `related`: every RR001 finding, then every RR006 finding, each sorted by path and line.
+- Scope: the whole scan. The key and policy don't need to share a directory.
+- `snippet = None`. The message contains no key material, not even redacted. Only locations:
+  > An AWS access key is committed in `<file>:<line>`, and this repo defines an IAM policy
+  > granting every action (`*`) on all resources (`<file>:<line>`). If the key belongs to an
+  > identity with this policy, anyone with repo access may control those AWS resources.
+
+  With several keys or policies it names the first of each and adds "(and N more)".
+- Checklist: 1) Deactivate and delete the key in IAM, then rotate anything that depends
+  on it. 2) Review CloudTrail for activity by that key ID since it was first committed.
+  3) Scope the policy to specific actions and resource ARNs. 4) Purge the key from git
+  history (for example with git filter-repo) and keep secrets in a secrets manager.
+
+### Text report
+- A "Correlated risks (N)" section with a bold red heading, printed before the severity
+  groups. Each entry shows `path:line  RRC001  title  (risk 10)`, the explanation, a
+  "Related:" list (`rule_id  path:line`) and a numbered "What to do:" checklist.
+- All paths go through `escape_unprintable`.
+- No section when nothing is correlated.
+- The summary adds ", 1 correlated risk" (plural "risks") when there are any.
+
+### Fixtures (`tests/fixtures/correlation/`, fake values only, each with a "FAKE" comment)
+- `positive/keys.env`: AWS's documented example key ID (flagged, since the allowlist is Later).
+- `positive/infra/iam.tf`: an Allow / `*` / `*` policy, in a subdirectory to show the
+  scan-wide scope.
+- `key_only/keys.env`.
+- `policy_only/iam.tf`.
+- `key_and_safe_policy/`: the key plus an `s3:GetObject` policy on a specific ARN.
+
+### Tests (written before the code)
+`tests/test_correlate.py` (findings built with `make_finding`, no files):
+1. One RR001 + one RR006 → exactly one RRC001, CRITICAL, risk 10, correct title.
+2. RR001 only, RR006 only, or no findings → none.
+3. Other rules (RR002 + RR005, RR002 + RR006) → none.
+4. Two RR001 + three RR006 → one RRC001 with all 5 in `related`, in order.
+5. Location is the first RR001's location.
+6. Explanation names the first key and policy `file:line`, and "(and N more)" when there are more.
+7. Score helper: HIGH inputs → 8, CRITICAL → 10, capped at 10.
+8. `snippet` is None, and the message has no `AKIA`/`ASIA` text.
+9. `remediation_for("RRC001")` returns the 4 steps in order.
+
+`tests/test_engine.py`:
+10. `positive/` → RR001 and RR006 in `findings`, one RRC001 in `correlated`, none in `findings`.
+11. `rules=(IAM_WILDCARD_RULE,)` on `positive/` → `correlated` is empty.
+12. `key_only/`, `policy_only/`, `key_and_safe_policy/` → no correlated finding.
+13. A raising correlation → a warning, and the rule findings are kept.
+
+`tests/test_models.py`:
+14. `exit_code` counts correlated findings.
+
+`tests/test_reporters.py`:
+15. "Correlated risks" appears before the CRITICAL group.
+16. The section shows the explanation, the related list and the checklist numbered 1–4.
+17. No section when nothing is correlated.
+18. The summary includes "1 correlated risk".
+19. The raw fixture key appears nowhere in the output (extends the no-raw-secret test).
+20. An unprintable character in a related path is escaped.
+
+`tests/test_cli.py`:
+21. `reporisk scan tests/fixtures/correlation/positive` exits 1 and the output contains RRC001.
+
+### Commit order
+Each step: failing tests, then code, then `pytest` and `ruff check .`.
+1. Fixtures, plus `correlate.py`: scoring, detection, explanation, checklist (tests 1–9).
+2. `ScanResult.correlated`, `make_scan_result`, `exit_code` and the engine wiring (tests 10–14).
+3. Text report section and summary (tests 15–20).
+4. CLI test (test 21), then update the CLAUDE.md status line.
+
+### Not in M5
+- JSON `correlated_findings` (M6) and SARIF (Later).
+- `--rules` filtering, the allowlist and suppressions (Later). Their effect on correlation
+  is only recorded as a comment in the engine.
+- RR006 service wildcards and actions stored as data on a finding.
+- Correlation pairs other than RR001 + RR006.
+- Limiting correlation to a directory or linking a key to a specific policy.

@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -9,6 +10,8 @@ from click.testing import CliRunner
 from reporisk import __version__
 from reporisk.cli import main
 from reporisk.models import Severity, make_finding
+
+CORRELATION_FIXTURES = Path(__file__).parent / "fixtures" / "correlation"
 
 
 def test_version_option():
@@ -190,3 +193,12 @@ def test_error_messages_are_escaped(tmp_path):
     assert result.exit_code == 2
     assert "a\\x1bb" in result.stderr
     assert "\x1b" not in result.stderr
+
+
+def test_leaked_key_with_wildcard_iam_is_reported():
+    result = run_scan(CORRELATION_FIXTURES / "positive")
+
+    assert result.exit_code == 1
+    assert "Correlated risks (1)" in result.stdout
+    assert "RRC001" in result.stdout
+    assert result.stderr == ""

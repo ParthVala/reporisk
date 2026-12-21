@@ -1,4 +1,4 @@
-"""Run the rules over every file in a repository."""
+"""Run the rules over every file in a repository, then correlate the findings."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from reporisk.config import Config
+from reporisk.correlate import correlate
 from reporisk.models import Finding, ScanResult, make_scan_result
 from reporisk.parsers.terraform import parse_terraform
 from reporisk.rules.base import Rule, rule_applies
@@ -16,8 +17,8 @@ from reporisk.walker import UNREADABLE, Skipped, SourceFile, walk
 def scan(root: Path, config: Config, rules: Sequence[Rule] = RULES) -> ScanResult:
     """Run every applicable rule on every file under `root`.
 
-    A rule that raises, a path that can't be read, or a `.tf` file that can't be
-    parsed becomes a warning and the scan carries on. Raises OSError if `root`
+    A rule or correlation that raises, a path that can't be read, or a `.tf` file that
+    can't be parsed becomes a warning and the scan carries on. Raises OSError if `root`
     itself can't be listed.
     """
     findings: list[Finding] = []
@@ -37,12 +38,27 @@ def scan(root: Path, config: Config, rules: Sequence[Rule] = RULES) -> ScanResul
         for rule in rules:
             _run_rule(rule, item, config, findings, warnings)
 
+    # The allowlist and suppressions (not built yet) must drop findings before this,
+    # so that a suppressed key can't trigger a correlation.
+    correlated = _correlate(findings, warnings)
+
     return make_scan_result(
         findings=findings,
+        correlated=correlated,
         files_scanned=files_scanned,
         skipped=skipped,
         warnings=warnings,
     )
+
+
+def _correlate(findings: list[Finding], warnings: list[str]) -> tuple[Finding, ...]:
+    """The correlated findings, or none and a warning if correlating raises."""
+    try:
+        return correlate(findings)
+    except Exception as error:
+        # Only the type, as for rules.
+        warnings.append(f"correlation failed: {type(error).__name__}")
+        return ()
 
 
 def _check_terraform_parses(source: SourceFile, warnings: list[str]) -> None:
