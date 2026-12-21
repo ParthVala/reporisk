@@ -54,6 +54,7 @@ class Finding:
     risk_score: int
     snippet: str | None = None
     related: tuple[Finding, ...] = ()
+    allowlisted: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ class ScanResult:
     files_scanned: int = 0
     skipped: tuple[tuple[str, str], ...] = ()
     warnings: tuple[str, ...] = ()
+    allowlisted: int = 0
 
 
 def make_finding(
@@ -117,7 +119,8 @@ ERROR_EXIT_CODE = 2
 def exit_code(result: ScanResult, fail_on: Severity) -> int:
     """2 if the scan has warnings, else 1 if any finding is at or above `fail_on`, else 0.
 
-    Warnings mean a rule failed, so the findings may be incomplete.
+    Warnings mean a rule failed or a path couldn't be read, so the findings may be
+    incomplete.
     """
     if result.warnings:
         return ERROR_EXIT_CODE

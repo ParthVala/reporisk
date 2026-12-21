@@ -6,7 +6,13 @@ as text, JSON, or SARIF. It's a learning project, built to practise Claude
 Code. The full design and milestones (M0–M8) are in `PLAN.md`.
 
 ## Status
-M1 (core engine) done. Update this line as milestones finish.
+M1 (core engine) done. M2 done for v1 scope (RR001 key ID only, RR002; RR003 and
+the allowlist are Later). M3 (Terraform parsing) done, including step 5 (`${...}`
+with quotes or brackets inside a JSON policy). M4 done for v1 scope (RR005, RR006).
+Gap: RR006 reports only Action `*`; service wildcards (`iam:*` HIGH, `s3:*` MEDIUM)
+are not reported in v1. Next: M5 (RRC001).
+v1 scope was cut: see "Scope cut" at the end of `PLAN.md`, which wins over earlier
+sections and over this file. Update this line as milestones finish.
 
 ## Commands (once scaffolded in M0)
 - Setup: `python3 -m venv .venv && source .venv/bin/activate && pip install -e '.[dev]'`

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "click",
-    "python-hcl2",
+    "python-hcl2>=8,<9",
     "rich",
 ]
 

@@ -11,6 +11,11 @@ from pathlib import Path
 from reporisk.config import Config
 
 BINARY_SNIFF_BYTES = 8192
+# The one skip reason that means the scan is incomplete.
+UNREADABLE = "unreadable"
+# Directories pruned at any depth, along with .git. Kept out of Config.exclude,
+# so that a user's `exclude` adds to them instead of replacing them.
+DEFAULT_EXCLUDED_DIRS = frozenset({".venv", "venv", "node_modules", "__pycache__"})
 
 
 @dataclass(frozen=True)
@@ -33,8 +38,9 @@ class Skipped:
 def walk(root: Path, config: Config) -> Iterator[SourceFile | Skipped]:
     """Yield every file under `root`, sorted by relative path.
 
-    Excluded paths, `.git` and symlinks are left out entirely. Files that can't be
-    scanned come back as Skipped. Raises OSError if `root` itself can't be listed.
+    Excluded paths, DEFAULT_EXCLUDED_DIRS, `.git` and symlinks are left out entirely.
+    Files that can't be scanned come back as Skipped. Raises OSError if `root` itself
+    can't be listed.
     """
     root = root.absolute()
     yield from _walk_entries(_list_directory(root), "", config)
@@ -50,13 +56,15 @@ def _walk_entries(
         rel_path = prefix + entry.name
 
         if entry.is_dir(follow_symlinks=False):
+            if entry.name in DEFAULT_EXCLUDED_DIRS:
+                continue
             # The trailing "/" lets globs such as "vendor/*" prune the directory.
             if _is_excluded(rel_path, config) or _is_excluded(rel_path + "/", config):
                 continue
             try:
                 children = _list_directory(Path(entry.path))
             except OSError:
-                yield Skipped(rel_path, "unreadable")
+                yield Skipped(rel_path, UNREADABLE)
                 continue
             yield from _walk_entries(children, rel_path + "/", config)
         elif not _is_excluded(rel_path, config):
@@ -88,7 +96,7 @@ def _read_file(path: Path, rel_path: str, max_size: int) -> SourceFile | Skipped
                 return Skipped(rel_path, "too large")
             data = handle.read()
     except OSError:
-        return Skipped(rel_path, "unreadable")
+        return Skipped(rel_path, UNREADABLE)
 
     if b"\0" in data[:BINARY_SNIFF_BYTES]:
         return Skipped(rel_path, "binary")

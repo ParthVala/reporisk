@@ -59,8 +59,8 @@ def test_clean_repo_exits_0(tmp_path, use_rules, fake_rule):
     [(Severity.MEDIUM, 0), (Severity.HIGH, 1), (Severity.CRITICAL, 1)],
 )
 def test_exit_code_follows_severity(tmp_path, use_rules, fake_rule, severity, expected):
-    def check(source):
-        for found in fake_rule.check(source):
+    def check(source, config):
+        for found in fake_rule.check(source, config):
             yield make_finding(
                 rule_id=found.rule_id,
                 title=found.title,
@@ -97,6 +97,23 @@ def test_failed_rule_exits_2_and_still_reports_findings(tmp_path, use_rules, fak
     assert result.exit_code == 2
     assert "a.txt:1  TEST001" in result.stdout
     assert "rule BROKEN failed on a.txt" in result.stdout
+
+
+@pytest.mark.parametrize("rel_path", ["locked.txt", "locked"])
+def test_unreadable_path_exits_2_and_still_reports_findings(
+    tmp_path, use_rules, fake_rule, make_unreadable, rel_path
+):
+    use_rules(fake_rule)
+    (tmp_path / "a.txt").write_text("FAKE_MARKER\n")
+    (tmp_path / "locked").mkdir()
+    (tmp_path / "locked.txt").write_text("text\n")
+    make_unreadable(tmp_path / rel_path)
+
+    result = run_scan(tmp_path)
+
+    assert result.exit_code == 2
+    assert "a.txt:1  TEST001" in result.stdout
+    assert f"could not read {rel_path}\n" in result.stdout
 
 
 def test_repo_config_is_applied(tmp_path, use_rules, fake_rule):

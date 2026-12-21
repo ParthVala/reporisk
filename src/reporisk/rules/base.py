@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from reporisk.config import Config
 from reporisk.models import Finding, Severity
 from reporisk.walker import SourceFile
 
@@ -13,9 +14,10 @@ from reporisk.walker import SourceFile
 class Rule:
     """One detection rule.
 
-    `check` returns the findings for a single file. `applies_to` says whether the
-    rule should see a file at all; None means every file. `severity` is the rule's
-    headline severity: each finding carries its own, which may be lower.
+    `check` returns the findings for a single file, given the scan's config.
+    `applies_to` says whether the rule should see a file at all; None means every
+    file. `severity` is the rule's headline severity: each finding carries its own,
+    which may be lower.
     """
 
     id: str
@@ -23,7 +25,7 @@ class Rule:
     severity: Severity
     description: str
     remediation: str
-    check: Callable[[SourceFile], Iterable[Finding]]
+    check: Callable[[SourceFile, Config], Iterable[Finding]]
     applies_to: Callable[[SourceFile], bool] | None = None
 
 

@@ -61,6 +61,14 @@ def test_related_defaults_to_empty():
     assert sample().related == ()
 
 
+def test_finding_is_not_allowlisted_by_default():
+    assert sample().allowlisted is False
+
+
+def test_finding_can_be_marked_allowlisted():
+    assert dataclasses.replace(sample(), allowlisted=True).allowlisted is True
+
+
 def test_finding_is_immutable():
     finding = sample()
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -98,6 +106,10 @@ def test_scan_result_defaults():
     assert result.files_scanned == 0
     assert result.skipped == ()
     assert result.warnings == ()
+
+
+def test_scan_result_allowlisted_count_defaults_to_zero():
+    assert make_scan_result().allowlisted == 0
 
 
 def test_scan_result_is_immutable():

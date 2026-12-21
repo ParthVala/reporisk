@@ -30,7 +30,7 @@ def scan_command(path: Path) -> None:
     """Scan the repository at PATH.
 
     Exits 0 if no finding is HIGH or above, 1 if one is, and 2 on an error,
-    including a rule that failed.
+    including a rule that failed or a file that couldn't be read.
     """
     try:
         try:
