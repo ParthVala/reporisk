@@ -260,6 +260,49 @@ def test_policy_unknown_value_does_not_hide_literal_ones(name):
 
 
 @pytest.mark.parametrize(
+    "name",
+    [
+        "index_heredoc",
+        "index_indented",
+        "index_quoted",
+        "braces_heredoc",
+        "braces_indented",
+        "nested_interpolation",
+    ],
+)
+def test_policy_interpolation_does_not_hide_literal_ones(name):
+    # Quotes inside `${...}` make the raw text invalid JSON.
+    document = policy_document(policies("policy_interpolations.tf")[name])
+    assert document is not None
+    admin, read = document["Statement"]
+
+    assert literal_str(admin["Action"]) == "*"
+    assert literal_str(admin["Resource"]) == "*"
+    assert literal_str(read["Action"]) == "s3:GetObject"
+    assert is_unknown(read["Resource"])
+
+
+def test_policy_wildcard_inside_interpolation_is_unknown():
+    document = policy_document(policies("policy_interpolations.tf")["star_inside"])
+    assert document is not None
+    [statement] = document["Statement"]
+    assert is_unknown(statement["Action"])
+    assert literal_strs(statement["Action"]) == []
+
+
+def test_policy_interpolated_keys_do_not_collide():
+    document = policy_document(policies("policy_interpolations.tf")["two_keys"])
+    assert document is not None
+    assert sorted(document.values()) == ["one", "two"]
+    assert all(is_unknown(key) for key in document)
+
+
+@pytest.mark.parametrize("name", ["unclosed_heredoc", "unclosed_indented"])
+def test_policy_unclosed_interpolation(name):
+    assert policy_document(policies("policy_interpolations.tf")[name]) is None
+
+
+@pytest.mark.parametrize(
     "name, actions", [("one", ["s3:GetObject"]), ("two", ["s3:GetObject", "s3:ListBucket"])]
 )
 def test_policy_document_statements_are_a_list(name, actions):

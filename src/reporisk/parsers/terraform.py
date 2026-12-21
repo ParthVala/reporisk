@@ -114,9 +114,52 @@ def literal_int(value: object) -> int | None:
     return None
 
 
+def _interpolation_end(text: str, start: int) -> int | None:
+    """The index just past the `}` closing the `${` at start, or None if it's unclosed."""
+    # What we're inside of, innermost last: "{" for braces, '"' for a string.
+    open_ = ["{"]
+    i = start + 2
+    while i < len(text):
+        if open_[-1] == '"':
+            if text[i] == "\\":
+                i += 1
+            elif text[i] == '"':
+                open_.pop()
+            elif text.startswith("${", i):
+                open_.append("{")
+                i += 1
+        elif text[i] in '{"':
+            open_.append(text[i])
+        elif text[i] == "}":
+            open_.pop()
+            if not open_:
+                return i + 1
+        i += 1
+    return None
+
+
+def _mask_interpolations(text: str) -> str | None:
+    """text with each `${...}` replaced by a placeholder, or None if one is unclosed.
+
+    An interpolation can contain quotes, which would break json.loads. Placeholders
+    still look unknown to is_unknown, and are numbered so two keys can't collide.
+    """
+    parts, position = [], 0
+    while (start := text.find("${", position)) != -1:
+        end = _interpolation_end(text, start)
+        if end is None:
+            return None
+        parts += [text[position:start], f"${{unknown{len(parts) // 2}}}"]
+        position = end
+    return "".join(parts) + text[position:]
+
+
 def _json_value(text: str) -> object:
+    masked = _mask_interpolations(text)
+    if masked is None:
+        return None
     try:
-        return json.loads(text)
+        return json.loads(masked)
     except ValueError:
         return None
 
