@@ -8,8 +8,8 @@ Code. The full design and milestones (M0–M8) are in `PLAN.md`.
 ## Status
 M1 (core engine) done. M2 done for v1 scope (RR001 key ID only, RR002; RR003 and
 the allowlist are Later). M3 (Terraform parsing) done, including step 5 (`${...}`
-with quotes or brackets inside a JSON policy). Next: M4, the Terraform rules
-(RR005 and RR006 for v1).
+with quotes or brackets inside a JSON policy). M4 in progress: RR005 done.
+Next: RR006.
 v1 scope was cut: see "Scope cut" at the end of `PLAN.md`, which wins over earlier
 sections and over this file. Update this line as milestones finish.
 
