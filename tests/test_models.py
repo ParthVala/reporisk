@@ -142,3 +142,22 @@ def test_exit_code_is_2_when_the_scan_has_warnings(severities):
     )
 
     assert exit_code(result, Severity.HIGH) == 2
+
+
+def test_scan_result_correlated_defaults_to_empty():
+    assert make_scan_result().correlated == ()
+
+
+def test_make_scan_result_sorts_correlated_findings():
+    given, expected = unsorted_findings()
+    assert make_scan_result(correlated=given).correlated == expected
+
+
+@pytest.mark.parametrize(
+    ("fail_on", "expected"),
+    [(Severity.HIGH, 1), (Severity.CRITICAL, 1)],
+)
+def test_exit_code_counts_correlated_findings(fail_on, expected):
+    result = make_scan_result(correlated=[sample(Severity.CRITICAL)])
+
+    assert exit_code(result, fail_on) == expected

@@ -66,6 +66,8 @@ class ScanResult:
     skipped: tuple[tuple[str, str], ...] = ()
     warnings: tuple[str, ...] = ()
     allowlisted: int = 0
+    # Findings built from other findings (RRC001), kept apart from `findings`.
+    correlated: tuple[Finding, ...] = ()
 
 
 def make_finding(
@@ -103,6 +105,7 @@ def make_scan_result(
     files_scanned: int = 0,
     skipped: Iterable[tuple[str, str]] = (),
     warnings: Iterable[str] = (),
+    correlated: Iterable[Finding] = (),
 ) -> ScanResult:
     """Build a ScanResult with its findings sorted."""
     return ScanResult(
@@ -110,6 +113,7 @@ def make_scan_result(
         files_scanned=files_scanned,
         skipped=tuple(skipped),
         warnings=tuple(warnings),
+        correlated=sort_findings(correlated),
     )
 
 
@@ -119,9 +123,11 @@ ERROR_EXIT_CODE = 2
 def exit_code(result: ScanResult, fail_on: Severity) -> int:
     """2 if the scan has warnings, else 1 if any finding is at or above `fail_on`, else 0.
 
+    Correlated findings count too.
+
     Warnings mean a rule failed or a path couldn't be read, so the findings may be
     incomplete.
     """
     if result.warnings:
         return ERROR_EXIT_CODE
-    return int(any(f.severity >= fail_on for f in result.findings))
+    return int(any(f.severity >= fail_on for f in result.findings + result.correlated))

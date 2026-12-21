@@ -10,7 +10,9 @@ M1 (core engine) done. M2 done for v1 scope (RR001 key ID only, RR002; RR003 and
 the allowlist are Later). M3 (Terraform parsing) done, including step 5 (`${...}`
 with quotes or brackets inside a JSON policy). M4 done for v1 scope (RR005, RR006).
 Gap: RR006 reports only Action `*`; service wildcards (`iam:*` HIGH, `s3:*` MEDIUM)
-are not reported in v1. Next: M5 (RRC001).
+are not reported in v1. M5 (RRC001) in progress: commits 1 and 2 done (`correlate.py`,
+`ScanResult.correlated`, engine wiring). Correlated findings are not printed yet.
+Next: M5 commit 3 (text report section and summary), then commit 4 (CLI test).
 v1 scope was cut: see "Scope cut" at the end of `PLAN.md`, which wins over earlier
 sections and over this file. Update this line as milestones finish.
 
