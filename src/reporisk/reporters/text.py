@@ -5,14 +5,16 @@ from __future__ import annotations
 from rich.console import Console
 from rich.text import Text
 
+from reporisk.correlate import remediation_for
 from reporisk.models import Finding, ScanResult, Severity
 
 
 def render(result: ScanResult, console: Console) -> None:
-    """Print findings by severity, then warnings, skipped files and a summary.
+    """Print correlated risks, findings by severity, warnings, skipped files and a summary.
 
     Snippets are printed as the finding holds them: rules redact them.
     """
+    _print_correlated(console, result.correlated)
     for severity in sorted(Severity, reverse=True):
         group = [f for f in result.findings if f.severity == severity]
         if group:
@@ -34,12 +36,40 @@ def render(result: ScanResult, console: Console) -> None:
     _print(console, _summary(result))
 
 
+def _print_correlated(console: Console, correlated: tuple[Finding, ...]) -> None:
+    if not correlated:
+        return
+    _print(console, f"Correlated risks ({len(correlated)})", style="bold red")
+    for finding in correlated:
+        _print(console)
+        _print_correlated_finding(console, finding)
+    _print(console)
+
+
+def _print_correlated_finding(console: Console, finding: Finding) -> None:
+    _print(console, f"  {_heading(finding)}  (risk {finding.risk_score})")
+    _print(console, f"    {escape_unprintable(finding.message)}")
+    _print(console, "    Related:")
+    for related in finding.related:
+        _print(console, f"      {escape_unprintable(related.rule_id)}  {_where(related)}")
+    steps = remediation_for(finding.rule_id)
+    if steps:
+        _print(console, "    What to do:")
+        for number, step in enumerate(steps, start=1):
+            _print(console, f"      {number}. {step}")
+
+
+def _where(finding: Finding) -> str:
+    return f"{escape_unprintable(finding.location.path)}:{finding.location.line}"
+
+
+def _heading(finding: Finding) -> str:
+    rule_id = escape_unprintable(finding.rule_id)
+    return f"{_where(finding)}  {rule_id}  {escape_unprintable(finding.title)}"
+
+
 def _print_finding(console: Console, finding: Finding) -> None:
-    where = f"{escape_unprintable(finding.location.path)}:{finding.location.line}"
-    _print(
-        console,
-        f"  {where}  {escape_unprintable(finding.rule_id)}  {escape_unprintable(finding.title)}",
-    )
+    _print(console, f"  {_heading(finding)}")
     _print(console, f"    {escape_unprintable(finding.message)}")
     if finding.snippet is not None:
         for line in finding.snippet.removesuffix("\n").split("\n"):
@@ -58,15 +88,19 @@ def _print_section(console: Console, title: str, lines: list[str]) -> None:
 
 def _summary(result: ScanResult) -> str:
     files = f"{_count(result.files_scanned, 'file')} scanned."
+    correlated = ""
+    if result.correlated:
+        correlated = f", {_count(len(result.correlated), 'correlated risk')}"
     if not result.findings:
-        return f"No findings. {files}"
+        return f"No findings{correlated}. {files}"
 
     counts = []
     for severity in sorted(Severity, reverse=True):
         number = sum(f.severity == severity for f in result.findings)
         if number:
             counts.append(f"{number} {severity.name.lower()}")
-    return f"{_count(len(result.findings), 'finding')} ({', '.join(counts)}). {files}"
+    total = _count(len(result.findings), "finding")
+    return f"{total} ({', '.join(counts)}){correlated}. {files}"
 
 
 def _count(number: int, noun: str) -> str:
