@@ -1,12 +1,15 @@
+import json
 from io import StringIO
 from pathlib import Path
 
 from rich.console import Console
 
+from reporisk import __version__
 from reporisk.config import Config
 from reporisk.correlate import RRC001_REMEDIATION
 from reporisk.engine import scan
 from reporisk.models import Location, ScanResult, Severity, make_finding, make_scan_result
+from reporisk.reporters.json import render as render_json
 from reporisk.reporters.text import render
 
 CORRELATION_FIXTURES = Path(__file__).parent / "fixtures" / "correlation"
@@ -238,3 +241,103 @@ def test_unprintable_related_path_is_escaped():
 
     assert "RR006  a\\x1b[2Jb.tf:3" in text
     assert "\x1b" not in text
+
+
+def parsed(result):
+    return json.loads(render_json(result))
+
+
+def test_json_of_an_empty_result():
+    assert parsed(make_scan_result()) == {
+        "reporisk_version": __version__,
+        "findings": [],
+        "correlated_findings": [],
+        "warnings": [],
+        "skipped": [],
+        "summary": {
+            "files_scanned": 0,
+            "findings": 0,
+            "by_severity": {"critical": 0, "high": 0, "medium": 0, "low": 0},
+            "correlated_findings": 0,
+            "warnings": 0,
+            "skipped": 0,
+        },
+    }
+
+
+def test_json_finding():
+    result = make_scan_result(findings=[finding(line=7)])
+
+    assert parsed(result)["findings"] == [
+        {
+            "rule_id": "TEST001",
+            "title": "Fake rule",
+            "severity": "high",
+            "risk_score": 7,
+            "location": {"path": "app.py", "line": 7, "column": None},
+            "message": "found it",
+            "snippet": None,
+        }
+    ]
+
+
+def test_json_severity_counts_and_order():
+    findings = [finding(Severity.LOW), finding(Severity.HIGH), finding(Severity.HIGH)]
+
+    report = parsed(make_scan_result(findings=findings, files_scanned=2))
+
+    assert [f["severity"] for f in report["findings"]] == ["high", "high", "low"]
+    assert report["summary"]["findings"] == 3
+    assert report["summary"]["files_scanned"] == 2
+    assert report["summary"]["by_severity"] == {"critical": 0, "high": 2, "medium": 0, "low": 1}
+
+
+def test_json_correlated_finding():
+    report = parsed(make_scan_result(correlated=[correlated_risk()]))
+
+    assert report["correlated_findings"] == [
+        {
+            "rule_id": "RRC001",
+            "title": "Fake correlation",
+            "severity": "critical",
+            "risk_score": 10,
+            "location": {"path": "keys.env", "line": 2, "column": None},
+            "explanation": "both together",
+            "remediation": list(RRC001_REMEDIATION),
+            "related": [
+                {
+                    "rule_id": "RR001",
+                    "location": {"path": "keys.env", "line": 2, "column": None},
+                },
+                {
+                    "rule_id": "RR006",
+                    "location": {"path": "infra/iam.tf", "line": 3, "column": None},
+                },
+            ],
+        }
+    ]
+    assert report["findings"] == []
+    assert report["summary"]["correlated_findings"] == 1
+
+
+def test_json_warnings_and_skipped():
+    result = make_scan_result(skipped=[("x.bin", "binary")], warnings=["something failed"])
+
+    report = parsed(result)
+
+    assert report["warnings"] == ["something failed"]
+    assert report["skipped"] == [{"path": "x.bin", "reason": "binary"}]
+    assert report["summary"]["warnings"] == 1
+    assert report["summary"]["skipped"] == 1
+
+
+def test_json_escapes_unprintable_and_non_ascii_characters():
+    text = "a\x1b[2J\x7f\x9b\u202e\u00e9\nb"
+    result = make_scan_result(findings=[finding(path=text, message=text, snippet=text)])
+
+    printed = render_json(result)
+
+    assert printed.isascii()
+    assert all(char.isprintable() or char == "\n" for char in printed)
+    found = json.loads(printed)["findings"][0]
+    assert (found["location"]["path"], found["message"], found["snippet"]) == (text, text, text)

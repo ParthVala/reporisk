@@ -192,7 +192,6 @@ Where this conflicts with earlier sections, this section wins.
 - **RR005** and **RR006.**
 - **RRC001** correlation, triggered by RR001 + RR006.
 - **Output:** text and JSON. `--format text|json` will be added with JSON output.
-- **`--fail-on`** is kept (not built yet).
 - **`--output`** is dropped. Use shell redirection instead.
 
 ### Later
@@ -201,6 +200,7 @@ Where this conflicts with earlier sections, this section wins.
 - Suppressions
 - `--rules` and `--exclude`
 - SARIF
+- `--fail-on` (the threshold is fixed at HIGH)
 
 ## M3 detail
 Approved plan for M3, limited to what RR005 and RR006 need. It follows the Scope cut.
