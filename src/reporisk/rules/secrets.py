@@ -15,6 +15,9 @@ MAX_SNIPPET_LENGTH = 200
 
 KEY_ID_PATTERN = re.compile(r"\b(AKIA|ASIA)[A-Z2-7]{16}\b")
 
+# For names, which are stricter than lines: no `\b`, so `prod_AKIA...` is caught too.
+NAME_KEY_ID_PATTERN = re.compile(r"(?:AKIA|ASIA)[A-Z0-9]{8,}")
+
 # A secret-like name, `=` or `:`, then its value: a quoted literal, else the rest of the line.
 # Looser than what gets reported, because hiding too much is the safe mistake. A name is only
 # tried from its first character, which keeps very long lines fast.
@@ -92,6 +95,23 @@ def _mask_span(text: str) -> str:
     if re.search(r"""[\s"']""", text):
         return MASK
     return redact(text)
+
+
+def _redact_name(name: str) -> str:
+    """A block name that is safe to print: the name itself, or the mask for all of it.
+
+    Stricter than `_redact_line`, which only knows key IDs and assignments: a name
+    that merely looks like it could be a secret is hidden.
+    """
+    # Characters no Terraform identifier has, such as `/` or a space.
+    if not re.fullmatch(r"[\w-]+", name) or NAME_KEY_ID_PATTERN.search(name):
+        return MASK
+    # One long run with no separator is more likely a token than words.
+    if any(len(part) >= 16 for part in re.split(r"[_-]", name)):
+        return MASK
+    # URL-safe tokens can contain `_` and `-`, but mix all three of these.
+    mixed = all(re.search(kind, name) for kind in ("[a-z]", "[A-Z]", "[0-9]"))
+    return MASK if len(name) >= 20 and mixed else name
 
 
 def _numbered_lines(text: str) -> Iterator[tuple[int, str]]:

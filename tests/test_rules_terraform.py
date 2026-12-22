@@ -1,11 +1,13 @@
 import time
 from pathlib import Path
 
+import pytest
 from rich.console import Console
 
 from reporisk.config import Config
 from reporisk.engine import scan
 from reporisk.models import Severity
+from reporisk.reporters.json import render as render_json
 from reporisk.reporters.text import render
 from reporisk.rules.base import rule_applies
 from reporisk.rules.registry import RULES
@@ -224,3 +226,116 @@ def test_rr006_is_fast_on_a_very_long_line():
 
     assert time.perf_counter() - start < 30
     assert len(findings) == 2_000
+
+
+# Secret-shaped values, built from parts so that none is written out in this file.
+BARE_SECRET = "wJalr" + "XUtnFEMI/K7MDENG/" + "bPxRfiCY" + "EXAMPLEKEY"
+KEY_ID = "AKIA" + "IOSFODNN7" + "EXAMPLE"
+KEY_HEADER = "-----BEGIN " + "PRIVATE KEY-----"
+KEY_BODY = "MIIEFAKE" + "BODY0000"
+LONG_TOKEN = "q7Rk2mZp" * 4
+URL_SAFE_TOKEN = "aB3x_Yz9-" * 4
+
+# For each rule: the block kind and type, a body that fires, and the message.
+BLOCKS = {
+    "RR005": (
+        "resource",
+        "aws_security_group",
+        '  ingress {\n    protocol = "-1"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n',
+        'Security group "{}" ingress #1 is open to 0.0.0.0/0 on all ports.',
+    ),
+    "RR006": (
+        "data",
+        "aws_iam_policy_document",
+        '  statement {\n    actions = ["*"]\n    resources = ["*"]\n  }\n}\n',
+        'Policy document "{}" statement #1 allows every action on every resource.',
+    ),
+}
+
+AROUND_HEADER = {
+    "comment_before": f"/* {BARE_SECRET} */ {{header}} {{{{",
+    "comment_after_labels": f"{{header}} /* {BARE_SECRET} */ {{{{",
+    "private_key_body": f"/* {KEY_HEADER} {KEY_BODY} */ {{header}} {{{{",
+}
+
+SECRET_NAMES = {
+    "bare_secret": BARE_SECRET,
+    "key_id_after_underscore": f"prod_{KEY_ID}",
+    "key_id_glued_to_letters": f"prod{KEY_ID}x",
+    "long_token": f"web_{LONG_TOKEN}",
+    "url_safe_token": URL_SAFE_TOKEN,
+    "private_key_text": f"{KEY_HEADER} {KEY_BODY}",
+}
+
+
+@pytest.mark.parametrize("opening", AROUND_HEADER.values(), ids=AROUND_HEADER)
+@pytest.mark.parametrize("rule_id", BLOCKS)
+def test_header_snippet_ignores_text_around_the_header(rule_id, opening):
+    kind, block_type, body, message = BLOCKS[rule_id]
+    header = f'{kind} "{block_type}" "web"'
+
+    [finding] = check(rule_id, opening.format(header=header) + "\n" + body)
+
+    assert finding.snippet == header
+    assert finding.message == message.format("web")
+
+
+@pytest.mark.parametrize("name", SECRET_NAMES.values(), ids=SECRET_NAMES)
+@pytest.mark.parametrize("rule_id", BLOCKS)
+def test_secret_shaped_block_name_is_masked(rule_id, name):
+    kind, block_type, body, message = BLOCKS[rule_id]
+
+    [finding] = check(rule_id, f'{kind} "{block_type}" "{name}" {{\n{body}')
+
+    assert finding.snippet == f'{kind} "{block_type}" "****"'
+    assert finding.message == message.format("****")
+
+
+@pytest.mark.parametrize("name", ["web", "allow-ssh_from_office_2", "AllowSsh", "prod_ASIA_region"])
+@pytest.mark.parametrize("rule_id", BLOCKS)
+def test_ordinary_block_names_are_kept(rule_id, name):
+    kind, block_type, body, message = BLOCKS[rule_id]
+
+    [finding] = check(rule_id, f'{kind} "{block_type}" "{name}" {{\n{body}')
+
+    assert finding.snippet == f'{kind} "{block_type}" "{name}"'
+    assert finding.message == message.format(name)
+
+
+def test_reports_never_print_secrets_from_headers_or_names(tmp_path):
+    text = ""
+    for kind, block_type, body, _ in BLOCKS.values():
+        header = f'{kind} "{block_type}" "web"'
+        text += f"/* {BARE_SECRET} {KEY_BODY} */ {header} {{\n{body}"
+        text += f'{kind} "{block_type}" "{BARE_SECRET}" {{\n{body}'
+        text += f'{kind} "{block_type}" "prod_{KEY_ID}" {{\n{body}'
+    (tmp_path / "main.tf").write_text(text)
+
+    result = scan(tmp_path, Config())
+    console = Console(width=200)
+    with console.capture() as capture:
+        render(result, console)
+    reports = capture.get() + render_json(result)
+
+    assert len(result.findings) == 6
+    for secret in (BARE_SECRET, KEY_ID, KEY_BODY):
+        assert secret not in reports
+
+
+ONE_LINE_BLOCKS = {
+    "RR005": 'resource "aws_security_group" "a" '
+    '{ ingress = [{protocol="-1", cidr_blocks=["0.0.0.0/0"]}] }',
+    "RR006": 'data "aws_iam_policy_document" "a" '
+    '{ statement = [{actions=["*"], resources=["*"]}] }',
+}
+
+
+@pytest.mark.parametrize("rule_id", ONE_LINE_BLOCKS)
+def test_many_blocks_on_one_line_are_fast(rule_id):
+    text = " ".join([ONE_LINE_BLOCKS[rule_id]] * 4_000) + "\n"
+
+    start = time.perf_counter()
+    findings = check(rule_id, text)
+
+    assert time.perf_counter() - start < 10
+    assert len(findings) == 4_000

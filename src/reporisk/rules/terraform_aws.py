@@ -20,7 +20,7 @@ from reporisk.parsers.terraform import (
     policy_document,
 )
 from reporisk.rules.base import Rule
-from reporisk.rules.secrets import _redact_line
+from reporisk.rules.secrets import _redact_name
 from reporisk.walker import SourceFile
 
 OPEN_CIDRS = ("0.0.0.0/0", "::/0")
@@ -76,7 +76,7 @@ def _ingress_rules(block: TerraformBlock) -> list[tuple[str, dict, str, tuple[st
     """A block's ingress rules, as (label, values, protocol key, CIDR keys)."""
     if block.kind != "resource":
         return []
-    name = _redact_line(block.name)
+    name = _redact_name(block.name)
     cidr_lists = ("cidr_blocks", "ipv6_cidr_blocks")
     if block.type == "aws_security_group":
         return [
@@ -93,26 +93,25 @@ def _ingress_rules(block: TerraformBlock) -> list[tuple[str, dict, str, tuple[st
     return []
 
 
-def _header_snippet(line: str) -> str:
-    """A block's header, without anything written after its `{`."""
-    # Redact before cutting, so a secret is never cut into an unrecognisable part.
-    return _redact_line(line).partition("{")[0].rstrip()
+def _header_snippet(block: TerraformBlock) -> str:
+    """The block's header, rebuilt from its parts.
+
+    Never copied from the source line, which can hold anything, such as a secret in a
+    comment. The type is safe to print: only known types produce findings.
+    """
+    return f'{block.kind} "{block.type}" "{_redact_name(block.name)}"'
 
 
 def _check_open_security_group(source: SourceFile, config: Config) -> Iterator[Finding]:
     """RR005: one finding per ingress rule open to the internet on a sensitive port."""
     blocks, _ = parse_terraform(source.text)  # A broken file has no blocks.
-    lines = source.text.split("\n")
     for block in blocks:
-        snippet = None
+        snippet = _header_snippet(block)
         for label, rule, protocol_key, cidr_keys in _ingress_rules(block):
             cidrs = _open_cidrs(rule, cidr_keys)
             ports = _exposed_ports(rule, protocol_key)
             if not cidrs or ports is None:
                 continue
-            # Once per block: its header can be a very long line.
-            if snippet is None:
-                snippet = _header_snippet(lines[block.line - 1])
             yield make_finding(
                 rule_id=OPEN_SECURITY_GROUP_RULE.id,
                 title=OPEN_SECURITY_GROUP_RULE.title,
@@ -155,7 +154,7 @@ def _policy_statements(label: str, policy: object) -> list[tuple[str, object, ob
 
 def _iam_statements(block: TerraformBlock) -> list[tuple[str, object, object, object]]:
     """The IAM permission statements a block defines, as (label, effect, actions, resources)."""
-    name = _redact_line(block.name)
+    name = _redact_name(block.name)
     if block.kind == "data":
         if block.type != "aws_iam_policy_document":
             return []
@@ -184,17 +183,13 @@ def _iam_statements(block: TerraformBlock) -> list[tuple[str, object, object, ob
 def _check_iam_wildcard(source: SourceFile, config: Config) -> Iterator[Finding]:
     """RR006: one finding per statement allowing every action on every resource."""
     blocks, _ = parse_terraform(source.text)  # A broken file has no blocks.
-    lines = source.text.split("\n")
     for block in blocks:
-        snippet = None
+        snippet = _header_snippet(block)
         for label, effect, actions, resources in _iam_statements(block):
             if literal_str(effect) != "Allow":
                 continue
             if "*" not in literal_strs(actions) or "*" not in literal_strs(resources):
                 continue
-            # Once per block: its header can be a very long line.
-            if snippet is None:
-                snippet = _header_snippet(lines[block.line - 1])
             yield make_finding(
                 rule_id=IAM_WILDCARD_RULE.id,
                 title=IAM_WILDCARD_RULE.title,
