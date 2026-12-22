@@ -339,3 +339,43 @@ def test_many_blocks_on_one_line_are_fast(rule_id):
 
     assert time.perf_counter() - start < 10
     assert len(findings) == 4_000
+
+
+def test_a_policy_nested_too_deeply_does_not_stop_rr006(tmp_path):
+    deep = '{"Statement":' + "[" * 200_000 + "]" * 200_000 + "}"
+    wildcard = '{"Statement":{"Effect":"Allow","Action":"*","Resource":"*"}}'
+    (tmp_path / "main.tf").write_text(
+        "".join(
+            f'resource "aws_iam_policy" "{name}" {{\n  policy = <<EOF\n{policy}\nEOF\n}}\n'
+            for name, policy in (("deep", deep), ("wildcard", wildcard))
+        )
+    )
+
+    result = scan(tmp_path, Config())
+
+    assert result.warnings == ()
+    [finding] = result.findings
+    message = 'IAM policy "wildcard" statement #1 allows every action on every resource.'
+    assert finding.message == message
+
+
+def test_an_over_long_port_does_not_stop_rr005(tmp_path):
+    group = (
+        'resource "aws_security_group" "{name}" {{\n'
+        "  ingress {{\n"
+        '    protocol    = "tcp"\n'
+        '    from_port   = "{port}"\n'
+        '    to_port     = "22"\n'
+        '    cidr_blocks = ["0.0.0.0/0"]\n'
+        "  }}\n"
+        "}}\n"
+    )
+    (tmp_path / "main.tf").write_text(
+        group.format(name="huge", port="9" * 5000) + group.format(name="ssh", port="22")
+    )
+
+    result = scan(tmp_path, Config())
+
+    assert result.warnings == ()
+    [finding] = result.findings
+    assert finding.message == 'Security group "ssh" ingress #1 is open to 0.0.0.0/0 on port 22.'

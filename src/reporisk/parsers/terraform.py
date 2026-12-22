@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import hcl2
 
 BLOCK_KINDS = ("resource", "data")
+# Longer digit strings are unknown: int() raises ValueError on very long ones.
+MAX_INT_DIGITS = 20
 
 _OPTIONS = hcl2.SerializationOptions(
     strip_string_quotes=True,
@@ -109,7 +111,7 @@ def literal_int(value: object) -> int | None:
         return value
     if isinstance(value, str):
         digits = value.removeprefix("-")
-        if digits.isascii() and digits.isdigit():
+        if len(digits) <= MAX_INT_DIGITS and digits.isascii() and digits.isdigit():
             return int(value)
     return None
 
@@ -160,7 +162,7 @@ def _json_value(text: str) -> object:
         return None
     try:
         return json.loads(masked)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply.
         return None
 
 

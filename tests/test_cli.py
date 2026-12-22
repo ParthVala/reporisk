@@ -141,7 +141,8 @@ def test_invalid_config_exits_2(tmp_path):
     assert result.exit_code == 2
     assert result.stdout == ""
     assert result.stderr == (
-        "reporisk: error: invalid config: .reporisk.toml: unknown key(s) in [tool.reporisk]: nope\n"
+        "reporisk: error: invalid config: .reporisk.toml: "
+        "unknown key in [tool.reporisk] (allowed: exclude, max_file_size)\n"
     )
 
 
@@ -188,8 +189,11 @@ def test_unexpected_error_exits_2_without_its_message(tmp_path, monkeypatch):
     assert result.stderr == "reporisk: error: unexpected RuntimeError\n"
 
 
-def test_error_messages_are_escaped(tmp_path):
-    (tmp_path / ".reporisk.toml").write_text('[tool.reporisk]\n"a\\u001bb" = 1\n')
+def test_error_messages_are_escaped(tmp_path, monkeypatch):
+    def fail(root):
+        raise ValueError("a\x1bb")
+
+    monkeypatch.setattr("reporisk.cli.load_config", fail)
 
     result = run_scan(tmp_path)
 
@@ -288,3 +292,14 @@ def test_json_never_shows_a_raw_secret(root):
 
     assert "AKIA****MPLE" in result.stdout
     assert [value for value in raw if value in result.stdout] == []
+
+
+def test_config_error_on_stderr_does_not_quote_the_file(tmp_path):
+    secret = "wJalrXUtnFEMI" + "/K7MDENG/" + "bPxRfiCY" + "EXAMPLEKEY"
+    (tmp_path / ".reporisk.toml").write_text(f'["{secret}"]\n["{secret}"]\n')
+
+    result = run_scan(tmp_path)
+
+    assert result.exit_code == 2
+    assert ".reporisk.toml" in result.stderr
+    assert secret not in result.stderr + result.stdout
