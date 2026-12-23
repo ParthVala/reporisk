@@ -418,3 +418,12 @@ def test_other_files_are_never_parsed(tmp_path, parsed_texts, name):
     assert result.files_scanned == 1
     assert parsed_texts == []
     assert result.warnings == ()
+
+
+@pytest.mark.parametrize("value", ["9" * 5000, "-" + "9" * 5000], ids=["positive", "negative"])
+def test_literal_int_treats_an_over_long_number_as_unknown(value):
+    assert literal_int(value) is None
+
+
+def test_policy_nested_too_deeply_is_unknown():
+    assert policy_document("[" * 200_000 + "]" * 200_000) is None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,24 +20,33 @@ def load_config(root: Path) -> Config:
     """Read `[tool.reporisk]` from `.reporisk.toml`, else from `pyproject.toml`.
 
     Only the first of those files that exists is read; they are not merged.
-    Raises ValueError for invalid TOML, unknown keys and bad values.
+    Raises ValueError for invalid TOML, unknown keys, bad values and a symlinked config
+    file. Its message never quotes the file, which can hold secrets.
     """
     own_file = root / ".reporisk.toml"
-    if own_file.is_file():
+    if _is_config_file(own_file):
         data = _read_toml(own_file)
         # A setting outside [tool] would otherwise be silently ignored.
-        stray = sorted(data.keys() - {"tool"})
-        if stray:
-            raise ValueError(
-                f"{own_file.name}: settings belong under [tool.reporisk], found: {', '.join(stray)}"
-            )
+        if data.keys() - {"tool"}:
+            raise ValueError(f"{own_file.name}: settings belong under [tool.reporisk]")
         return _parse_config(data, own_file.name)
 
     pyproject = root / "pyproject.toml"
-    if pyproject.is_file():
+    if _is_config_file(pyproject):
         return _parse_config(_read_toml(pyproject), pyproject.name)
 
     return Config()
+
+
+def _is_config_file(path: Path) -> bool:
+    """True if there's a config file to read. Raises ValueError for a symlink.
+
+    A link can point outside the repository. Ignoring it would silently change the
+    settings, so the scan stops instead.
+    """
+    if path.is_symlink():
+        raise ValueError(f"{path.name}: symlinked config files are not followed")
+    return path.is_file()
 
 
 def _read_toml(path: Path) -> dict[str, object]:
@@ -44,7 +54,19 @@ def _read_toml(path: Path) -> dict[str, object]:
         with path.open("rb") as handle:
             return tomllib.load(handle)
     except ValueError as error:  # bad TOML or bad UTF-8
-        raise ValueError(f"{path.name}: {error}") from error
+        # `from None`: the original message can quote the file.
+        raise ValueError(f"{path.name}: {_describe_error(error)}") from None
+
+
+def _describe_error(error: ValueError) -> str:
+    """The error's type and position, without its message."""
+    name = type(error).__name__
+    if isinstance(error, UnicodeDecodeError):
+        return f"{name} at byte {error.start}"
+    # tomllib puts the position at the very end of the message. Anchoring there means
+    # a key name in the message can't pass for one.
+    position = re.search(r"\(at (line \d+, column \d+|end of document)\)\Z", str(error))
+    return f"{name} at {position[1]}" if position else name
 
 
 def _parse_config(data: dict[str, object], source: str) -> Config:
@@ -55,9 +77,10 @@ def _parse_config(data: dict[str, object], source: str) -> Config:
         if not isinstance(table, dict):
             raise ValueError(f"{source}: {key!r} must be a table")
 
-    unknown = sorted(table.keys() - {"exclude", "max_file_size"})
-    if unknown:
-        raise ValueError(f"{source}: unknown key(s) in [tool.reporisk]: {', '.join(unknown)}")
+    if table.keys() - {"exclude", "max_file_size"}:
+        raise ValueError(
+            f"{source}: unknown key in [tool.reporisk] (allowed: exclude, max_file_size)"
+        )
 
     exclude = table.get("exclude", list(Config.exclude))
     if not isinstance(exclude, list) or not all(isinstance(glob, str) for glob in exclude):
