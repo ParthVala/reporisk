@@ -28,9 +28,9 @@ The `security-reviewer` subagent re-ran the review 1 reproductions for H1, H2, H
 
 | Finding | Summary | Decision |
 |---|---|---|
-| N1 | No length limit on block names in output | Fix now |
-| N2 | Undecodable policy is skipped silently | Fix now |
-| N3 | Zero-padded port is ignored | Fix now |
+| N1 | No length limit on block names in output | Accepted: documented in README known limits |
+| N2 | Undecodable policy is skipped silently | Accepted: documented in README known limits |
+| N3 | Zero-padded port is ignored | Accepted: documented in README known limits |
 | N4 | Some secrets in block names are not masked | Document in README as a known limit |
 | N5 | Ordinary block names are masked | Document in README as a known limit |
 | Unquoted number | Over-long number literal skips the file | Document in README as a known limit |
